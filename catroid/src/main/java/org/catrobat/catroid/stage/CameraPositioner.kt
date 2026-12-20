@@ -38,8 +38,20 @@ class CameraPositioner(
     var verticalFlex: Float = 0.0f
 
     fun updateCameraPositionForFocusedSprite() {
-        val spritePositionX = spriteToFocusOn?.look?.xInUserInterfaceDimensionUnit ?: return
-        val spritePositionY = spriteToFocusOn?.look?.yInUserInterfaceDimensionUnit ?: return
+        if (updateFocusedPosition()) {
+            camera.update()
+        }
+    }
+
+    // Commit the final transform once, immediately before the render passes.
+    fun prepareForRender() {
+        updateFocusedPosition()
+        camera.update()
+    }
+
+    private fun updateFocusedPosition(): Boolean {
+        val spritePositionX = spriteToFocusOn?.look?.xInUserInterfaceDimensionUnit ?: return false
+        val spritePositionY = spriteToFocusOn?.look?.yInUserInterfaceDimensionUnit ?: return false
         val limitX: Float = virtualWidthHalf * (horizontalFlex / CALCULATE_PERCENT)
         val limitY: Float = virtualHeightHalf * (verticalFlex / CALCULATE_PERCENT)
         val currentPos: Vector3 = camera.position
@@ -59,8 +71,9 @@ class CameraPositioner(
         }
         if (newCameraXPos != camera.position.x || newCameraYPos != camera.position.y) {
             camera.position.set(newCameraXPos, newCameraYPos, 0.0f)
-            camera.update()
+            return true
         }
+        return false
     }
 
     private fun convertLimitOnNegativeDifference(difference: Float, limit: Float): Float =

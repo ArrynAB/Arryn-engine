@@ -1583,8 +1583,6 @@ public class StageListener implements ApplicationListener {
 		try {
 			Look.tickGlobalFrame();
 
-            org.catrobat.catroid.common.NativeViewBindingManager.updateBindings(camera, viewPort);
-
 			float color = 0f;
 
             Gdx.gl20.glClearColor(color, color, color, 0f);
@@ -1654,7 +1652,6 @@ public class StageListener implements ApplicationListener {
 				}
 			}
 
-            org.catrobat.catroid.content.RenderTextureManager.INSTANCE.renderAllTargets(batch);
 			batch.setProjectionMatrix(camera.combined);
 			shapeRenderer.setProjectionMatrix(camera.combined);
 
@@ -1707,7 +1704,38 @@ public class StageListener implements ApplicationListener {
                 endLogic = System.nanoTime();
             }
 
+            if (!finished) {
+                try {
+                    if (!paused) {
+                        if (threeDManager != null) {
+                            threeDManager.update(Gdx.graphics.getDeltaTime());
+                        }
+                        org.catrobat.catroid.particles.ParticleManager.getInstance().updateAll(Gdx.graphics.getDeltaTime());
+                        org.catrobat.catroid.utils.shaders.GlobalShaderManager.update(Gdx.graphics.getDeltaTime());
+                    }
+                    if (hasBeforeUpdateScripts && !paused) {
+                        executeBeforeUpdateScripts(Gdx.graphics.getDeltaTime());
+                    }
+
+                } catch (Exception e) {
+                    Log.e("RENDER", "ERROR updating scene before render: " + e);
+                }
+            }
+
+            // All movement and before-render scripts have finished. Draw with the same frame's camera.
+            cameraPositioner.prepareForRender();
+            if (!finished) {
+                updatePinnedSprites();
+            }
+            org.catrobat.catroid.common.NativeViewBindingManager.updateBindings(camera, viewPort);
+            org.catrobat.catroid.content.RenderTextureManager.INSTANCE.renderAllTargets(batch);
+            batch.setProjectionMatrix(camera.combined);
+            shapeRenderer.setProjectionMatrix(camera.combined);
+
             if (isVmDisplayVisible && vmTexture != null && vncSwizzleShader != null && vncSwizzleShader.isCompiled()) {
+                if (viewPort != null) {
+                    viewPort.apply();
+                }
 				batch.setProjectionMatrix(camera.combined);
 				batch.setShader(vncSwizzleShader);
 				batch.begin();
@@ -1719,18 +1747,6 @@ public class StageListener implements ApplicationListener {
             }
             if (!finished) {
                 try {
-                    if (!paused) {
-                        if (threeDManager != null) {
-                            threeDManager.update(Gdx.graphics.getDeltaTime());
-                        }
-                        org.catrobat.catroid.particles.ParticleManager.getInstance().updateAll(Gdx.graphics.getDeltaTime());
-                        org.catrobat.catroid.utils.shaders.GlobalShaderManager.update(Gdx.graphics.getDeltaTime());
-                    }
-                    updatePinnedSprites();
-
-                    if (hasBeforeUpdateScripts && !paused) {
-                        executeBeforeUpdateScripts(Gdx.graphics.getDeltaTime());
-                    }
                     try {
                         if (threeDManager != null && org.catrobat.catroid.content.RenderTextureManager.isMain3DRenderEnabled()) {
                             Gdx.gl.glViewport(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
@@ -1834,8 +1850,6 @@ public class StageListener implements ApplicationListener {
 				testPixels = ScreenUtils.getFrameBufferPixels(testX, testY, testWidth, testHeight, false);
 				makeTestPixels = false;
 			}
-
-			cameraPositioner.updateCameraPositionForFocusedSprite();
 
             if (hasAfterUpdateScripts && !paused) {
                 executeAfterUpdateScripts(Gdx.graphics.getDeltaTime());

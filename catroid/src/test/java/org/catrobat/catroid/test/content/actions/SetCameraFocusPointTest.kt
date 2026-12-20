@@ -139,6 +139,35 @@ class SetCameraFocusPointTest {
         )
     }
 
+    @Test
+    fun testRenderCameraTracksLatestPositionAtAnyStepSize() {
+        prepareCameraPositioner(0.0f, 0.0f)
+        val positions = listOf(
+            10f to 20f,
+            240f to -100f,
+            -6000f to 3500f,
+            0f to 0f,
+            100000f to -100000f
+        )
+        for ((x, y) in positions) {
+            spriteToFocus.look.setPositionInUserInterfaceDimensionUnit(x, y)
+            cameraPositioner.prepareForRender()
+            assertEquals(x, camera.position.x, 0f)
+            assertEquals(y, camera.position.y, 0f)
+        }
+        Mockito.verify(camera, Mockito.times(positions.size)).update()
+    }
+
+    @Test
+    fun testRenderCameraRefreshesManualPositionAndZoomWithoutFocus() {
+        camera.position.set(500f, -300f, 0f)
+        camera.zoom = 1.5f
+        cameraPositioner.prepareForRender()
+        assertEquals(Vector3(500f, -300f, 0f), camera.position)
+        assertEquals(1.5f, camera.zoom, 0f)
+        Mockito.verify(camera).update()
+    }
+
     private fun setPositionAndFocusCamera(x: Float, y: Float) {
         spriteToFocus.look.setPositionInUserInterfaceDimensionUnit(x, y)
         cameraPositioner.updateCameraPositionForFocusedSprite()
