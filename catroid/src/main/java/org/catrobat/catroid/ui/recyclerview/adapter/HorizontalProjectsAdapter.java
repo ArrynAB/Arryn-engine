@@ -27,6 +27,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
+import android.widget.TextView;
 
 import org.catrobat.catroid.R;
 import org.catrobat.catroid.common.ProjectData;
@@ -64,6 +65,7 @@ public class HorizontalProjectsAdapter extends RecyclerView.Adapter<HorizontalPr
 	@Override
 	public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
 		ProjectData project = items.get(position);
+		holder.title.setText(project.getName());
 
 		ProjectAndSceneScreenshotLoader loader =
 				new ProjectAndSceneScreenshotLoader(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
@@ -84,10 +86,12 @@ public class HorizontalProjectsAdapter extends RecyclerView.Adapter<HorizontalPr
 
 	public class ViewHolder extends RecyclerView.ViewHolder implements View.OnClickListener {
 		ImageView image;
+		TextView title;
 
 		public ViewHolder(View itemView) {
 			super(itemView);
 			image = itemView.findViewById(R.id.project_image_view);
+			title = itemView.findViewById(R.id.project_name_view);
 			itemView.setOnClickListener(this);
 		}
 

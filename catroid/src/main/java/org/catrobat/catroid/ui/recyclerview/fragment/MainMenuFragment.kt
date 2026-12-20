@@ -225,6 +225,7 @@ class MainMenuFragment : Fragment(),
         } else {
             Utils.getCurrentProjectName(requireContext())
         }
+        binding.currentProjectTitle.text = currentProject.orEmpty()
         val projectDir = File(
             DEFAULT_ROOT_DIRECTORY,
             FileMetaDataExtractor.encodeSpecialCharsForFileSystem(currentProject)
