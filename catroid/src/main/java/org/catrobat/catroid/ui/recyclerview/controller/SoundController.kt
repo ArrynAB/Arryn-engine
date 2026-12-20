@@ -119,6 +119,7 @@ class SoundController {
         if (file1 == null || file2 == null) {
             return true
         }
+        if (file1 == file2) return true
         val checksum1 = Utils.md5Checksum(file1)
         val checksum2 = Utils.md5Checksum(file2)
         return checksum1 == checksum2

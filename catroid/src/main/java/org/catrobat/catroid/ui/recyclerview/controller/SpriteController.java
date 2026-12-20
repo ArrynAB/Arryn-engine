@@ -114,7 +114,7 @@ public class SpriteController {
 		sprite.setActionFactory(spriteToCopy.getActionFactory());
 
 		for (LookData look : spriteToCopy.getLookList()) {
-			sprite.getLookList().add(new LookData(look.getName(), look.getFile()));
+			sprite.getLookList().add(look.copyForRuntimeClone());
 		}
 
 		sprite.getSoundList().addAll(spriteToCopy.getSoundList());
@@ -129,7 +129,7 @@ public class SpriteController {
 		for (UserList originalList : spriteToCopy.getUserLists()) {
 			UserList copyList = new UserList(originalList);
 			copyList.setDeviceListKey(originalList.getDeviceKey());
-			sprite.getUserLists().add(new UserList(originalList));
+			sprite.getUserLists().add(copyList);
 		}
 
 		for (Brick userDefinedBrick : spriteToCopy.getUserDefinedBrickList()) {
@@ -144,11 +144,8 @@ public class SpriteController {
 			}
 		}
 
-		sprite.resetSprite();
 		int currentLookDataIndex = spriteToCopy.getLookList().indexOf(spriteToCopy.look.getLookData());
-		if (currentLookDataIndex != -1) {
-			sprite.look.setLookData(sprite.getLookList().get(currentLookDataIndex));
-		}
+		sprite.resetSpriteWithLook(currentLookDataIndex);
 		spriteToCopy.look.copyTo(sprite.look);
 
 		if (spriteToCopy.penConfiguration.isPenDown()) {
@@ -173,7 +170,7 @@ public class SpriteController {
 		sprite.setActionFactory(spriteToCopy.getActionFactory());
 
 		for (LookData look : spriteToCopy.getLookList()) {
-			sprite.getLookList().add(new LookData(look.getName(), look.getFile()));
+			sprite.getLookList().add(look.copyForRuntimeClone());
 		}
 
 		sprite.getSoundList().addAll(spriteToCopy.getSoundList());
@@ -188,7 +185,7 @@ public class SpriteController {
 		for (UserList originalList : spriteToCopy.getUserLists()) {
 			UserList copyList = new UserList(originalList);
 			copyList.setDeviceListKey(originalList.getDeviceKey());
-			sprite.getUserLists().add(new UserList(originalList));
+			sprite.getUserLists().add(copyList);
 		}
 
 		for (Brick userDefinedBrick : spriteToCopy.getUserDefinedBrickList()) {
@@ -203,11 +200,8 @@ public class SpriteController {
 			}
 		}
 
-		sprite.resetSprite();
 		int currentLookDataIndex = spriteToCopy.getLookList().indexOf(spriteToCopy.look.getLookData());
-		if (currentLookDataIndex != -1) {
-			sprite.look.setLookData(sprite.getLookList().get(currentLookDataIndex));
-		}
+		sprite.resetSpriteWithLook(currentLookDataIndex);
 		spriteToCopy.look.copyTo(sprite.look);
 
 		if (spriteToCopy.penConfiguration.isPenDown()) {

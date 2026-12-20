@@ -306,10 +306,10 @@ public class StageListener implements ApplicationListener {
 
 	private ShaderProgram vncSwizzleShader;
 
-    private final List<ScriptSequenceAction> beforeUpdateActions = new ArrayList<>();
+    private final FrameScriptCache<Sprite, ScriptSequenceAction> beforeUpdateActions = new FrameScriptCache<>();
     private boolean hasBeforeUpdateScripts = false;
 
-    private final List<ScriptSequenceAction> afterUpdateActions = new ArrayList<>();
+    private final FrameScriptCache<Sprite, ScriptSequenceAction> afterUpdateActions = new FrameScriptCache<>();
     private boolean hasAfterUpdateScripts = false;
 
     private boolean isFirstResize = true;
@@ -505,8 +505,7 @@ public class StageListener implements ApplicationListener {
 			Log.e("SHADER_ERROR", "Could not load VNC Swizzle Shader files", e);
 		}
 
-        cacheBeforeUpdateScripts();
-        cacheAfterUpdateScripts();
+        rebuildFrameScriptCaches();
 
         if (StageActivity.pendingNotificationId != null) {
             final String idToTrigger = StageActivity.pendingNotificationId;
@@ -951,14 +950,9 @@ public class StageListener implements ApplicationListener {
 		copy.look.setRenderingContext(this.camera, this.viewPort, this.uiStage);
 		addCloneActorToStage(stage, stage.getRoot(), cloneMe.look, copy.look);
 		sprites.add(copy);
-		if (!copy.getLookList().isEmpty()) {
-			int currentLookDataIndex = cloneMe.getLookList().indexOf(cloneMe.look.getLookData());
-			copy.look.setLookData(copy.getLookList().get(currentLookDataIndex));
-		}
 		copy.initializeEventThreads(EventId.START_AS_CLONE);
 		copy.initConditionScriptTriggers();
-        cacheBeforeUpdateScripts();
-        cacheAfterUpdateScripts();
+        cacheFrameScriptsForSprite(copy);
 	}
 
 	public void cloneSpriteAndAddToStage(Sprite cloneMe, String newName) {
@@ -972,14 +966,9 @@ public class StageListener implements ApplicationListener {
 		copy.look.setRenderingContext(this.camera, this.viewPort, this.uiStage);
 		addCloneActorToStage(stage, stage.getRoot(), cloneMe.look, copy.look);
 		sprites.add(copy);
-		if (!copy.getLookList().isEmpty()) {
-			int currentLookDataIndex = cloneMe.getLookList().indexOf(cloneMe.look.getLookData());
-			copy.look.setLookData(copy.getLookList().get(currentLookDataIndex));
-		}
 		copy.initializeEventThreads(EventId.START_AS_CLONE);
 		copy.initConditionScriptTriggers();
-        cacheBeforeUpdateScripts();
-        cacheAfterUpdateScripts();
+        cacheFrameScriptsForSprite(copy);
 	}
 
 	public void addCloneActorToStage(Stage stage, Group rootGroup, Look cloneMeLook, Look copyLook) {
@@ -996,10 +985,11 @@ public class StageListener implements ApplicationListener {
 		boolean removedSprite = sprites.remove(sprite);
 		if (removedSprite) {
             pinnedSprites.remove(sprite);
+            beforeUpdateActions.removeOwner(sprite);
+            afterUpdateActions.removeOwner(sprite);
+            updateFrameScriptFlags();
 			sprite.look.destroy();
 			sprite.invalidate();
-            cacheBeforeUpdateScripts();
-            cacheAfterUpdateScripts();
 		}
 		return removedSprite;
 	}
@@ -1406,69 +1396,59 @@ public class StageListener implements ApplicationListener {
 		reloadProject = true;
 	}
 
-    private void cacheBeforeUpdateScripts() {
+    private void rebuildFrameScriptCaches() {
         beforeUpdateActions.clear();
-        hasBeforeUpdateScripts = false;
-        if (sprites == null) return;
-
-        for (Sprite sprite : sprites) {
-            for (Script script : sprite.getScriptList()) {
-                if (script instanceof BeforeUpdateScript && !script.isCommentedOut()) {
-                    ScriptSequenceAction action = sprite.createSequenceAction(script);
-                    action.setActor(sprite.look);
-
-                    beforeUpdateActions.add(action);
-                }
+        afterUpdateActions.clear();
+        if (sprites != null) {
+            for (Sprite sprite : sprites) {
+                addFrameScriptsForSprite(sprite);
             }
         }
-        hasBeforeUpdateScripts = !beforeUpdateActions.isEmpty();
+        updateFrameScriptFlags();
     }
 
-    private void cacheAfterUpdateScripts() {
-        afterUpdateActions.clear();
-        hasAfterUpdateScripts = false;
-        if (sprites == null) return;
-
-        for (Sprite sprite : sprites) {
-            for (Script script : sprite.getScriptList()) {
-                if (script instanceof AfterUpdateScript && !script.isCommentedOut()) {
-                    ScriptSequenceAction action = sprite.createSequenceAction(script);
-                    action.setActor(sprite.look);
-                    afterUpdateActions.add(action);
-                }
+    private void addFrameScriptsForSprite(Sprite sprite) {
+        for (Script script : sprite.getScriptList()) {
+            if (script.isCommentedOut()) {
+                continue;
+            }
+            if (script instanceof BeforeUpdateScript) {
+                ScriptSequenceAction action = sprite.createSequenceAction(script);
+                action.setActor(sprite.look);
+                beforeUpdateActions.add(sprite, action);
+            } else if (script instanceof AfterUpdateScript) {
+                ScriptSequenceAction action = sprite.createSequenceAction(script);
+                action.setActor(sprite.look);
+                afterUpdateActions.add(sprite, action);
             }
         }
+    }
+
+    private void updateFrameScriptFlags() {
+        hasBeforeUpdateScripts = !beforeUpdateActions.isEmpty();
         hasAfterUpdateScripts = !afterUpdateActions.isEmpty();
     }
 
-    private void executeAfterUpdateScripts(float delta) {
-        for (int i = 0; i < afterUpdateActions.size(); i++) {
-            ScriptSequenceAction action = afterUpdateActions.get(i);
-            action.restart();
+    private void cacheFrameScriptsForSprite(Sprite sprite) {
+        addFrameScriptsForSprite(sprite);
+        updateFrameScriptFlags();
+    }
 
-            int iterations = 0;
-            while (iterations < 10000) {
-                if (action.act(delta)) {
-                    break;
-                }
-                iterations++;
+    private void executeFrameScript(ScriptSequenceAction action, float delta) {
+        action.restart();
+        for (int iterations = 0; iterations < 10000; iterations++) {
+            if (action.act(delta)) {
+                break;
             }
         }
     }
 
-    private void executeBeforeUpdateScripts(float delta) {
-        for (int i = 0; i < beforeUpdateActions.size(); i++) {
-            ScriptSequenceAction action = beforeUpdateActions.get(i);
-            action.restart();
+    private void executeAfterUpdateScripts(float delta) {
+        afterUpdateActions.forEachActive(action -> executeFrameScript(action, delta));
+    }
 
-            int iterations = 0;
-            while (iterations < 10000) {
-                if (action.act(delta)) {
-                    break;
-                }
-                iterations++;
-            }
-        }
+    private void executeBeforeUpdateScripts(float delta) {
+        beforeUpdateActions.forEachActive(action -> executeFrameScript(action, delta));
     }
 
 	@Override
@@ -2529,8 +2509,7 @@ public class StageListener implements ApplicationListener {
 					soundBackup.getStartedBySprite(), soundBackup.getCurrentPosition());
 		}
         initStageInputListener();
-        cacheBeforeUpdateScripts();
-        cacheAfterUpdateScripts();
+        rebuildFrameScriptCaches();
 	}
 
 	private float calculateScreenRatio() {

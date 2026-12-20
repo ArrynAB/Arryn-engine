@@ -121,6 +121,7 @@ class LookController {
         if (file == null) {
             return true
         }
+        if (this == file) return true
         val checksum1 = Utils.md5Checksum(this)
         val checksum2 = Utils.md5Checksum(file)
         return checksum1 == checksum2

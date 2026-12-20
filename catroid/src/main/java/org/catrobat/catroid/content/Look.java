@@ -486,6 +486,11 @@ public class Look extends Image {
         }
         getActions().clear();
         scheduler = null;
+        if (sprite != null && sprite.isClone) {
+            for (LookData data : sprite.getLookList()) {
+                data.dispose();
+            }
+        }
         sprite = null;
         lookData = null;
 
@@ -663,6 +668,7 @@ public class Look extends Image {
 
         super.setVisible(alpha != 0.0f);
 
+        boolean spriteShaderApplied = false;
         org.catrobat.catroid.utils.shaders.ShaderEffectInstance activeSpriteShader = null;
         if (!shaderChain.isEmpty()) {
             activeSpriteShader = shaderChain.get(shaderChain.size() - 1);
@@ -676,14 +682,17 @@ public class Look extends Image {
                 maskTexture.bind(1);
                 Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
                 batch.setShader(maskShader);
+                spriteShaderApplied = true;
                 maskShader.setUniformi("u_mask", 1);
                 maskShader.setUniformi("u_mode", maskMode);
             }
         } else if (activeSpriteShader != null && activeSpriteShader.getShaderProgram().isCompiled()) {
             batch.setShader(activeSpriteShader.getShaderProgram());
+            spriteShaderApplied = true;
             activeSpriteShader.applyUniformsToShader();
-        } else if (shader != null) {
+        } else if (useCustomShader && shader != null) {
             batch.setShader(shader);
+            spriteShaderApplied = true;
         }
 
         if (isLookVisible() && this.getDrawable() != null) {
@@ -752,7 +761,9 @@ public class Look extends Image {
             }
         }
 
-        batch.setShader(null);
+        if (spriteShaderApplied) {
+            batch.setShader(null);
+        }
     }
 
 	public static void tickGlobalFrame() {
@@ -770,6 +781,9 @@ public class Look extends Image {
 
 	@Override
 	public void act(float delta) {
+		if (scheduler == null) {
+			return;
+		}
 		scheduler.tick(delta);
         if (activeGifAnimation != null) {
             gifStateTime += delta;
@@ -865,6 +879,9 @@ public class Look extends Image {
 	}
 
 	private void refreshShader() {
+		if (!useCustomShader) {
+			return;
+		}
 		createShaderIfNotExisting();
 		shader.setBrightness(brightness);
 		shader.setHue(hue);
@@ -1285,7 +1302,11 @@ public class Look extends Image {
 			percent = 200f;
 		}
 
-		brightness = percent / 100f;
+		float newBrightness = percent / 100f;
+		if (brightness == newBrightness) {
+			return;
+		}
+		brightness = newBrightness;
 		useCustomShader = (brightness != 1.0f || hue != 0.0f);
 		refreshTextures(true);
 	}
@@ -1303,7 +1324,11 @@ public class Look extends Image {
 		if (val < 0) {
 			val = COLOR_SCALE + val;
 		}
-		hue = val / COLOR_SCALE;
+		float newHue = val / COLOR_SCALE;
+		if (hue == newHue) {
+			return;
+		}
+		hue = newHue;
 		useCustomShader = (brightness != 1.0f || hue != 0.0f);
 		refreshTextures(true);
 	}

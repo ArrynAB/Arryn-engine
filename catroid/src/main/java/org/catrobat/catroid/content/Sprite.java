@@ -398,6 +398,10 @@ public class Sprite implements Nameable, Serializable {
 	}
 
 	public void resetSprite() {
+		resetSpriteWithLook(0);
+	}
+
+	public void resetSpriteWithLook(int initialLookIndex) {
 		Brick.ResourcesSet resourcesSet = new Brick.ResourcesSet();
 		addRequiredResources(resourcesSet);
 		if (resourcesSet.contains(Brick.PHYSICS)) {
@@ -411,7 +415,8 @@ public class Sprite implements Nameable, Serializable {
 		}
 
 		if (!getLookList().isEmpty()) {
-			look.setLookData(getLookList().get(0));
+			int index = initialLookIndex >= 0 && initialLookIndex < getLookList().size() ? initialLookIndex : 0;
+			look.setLookData(getLookList().get(index));
 		}
 
 		getVariableCache().clear();

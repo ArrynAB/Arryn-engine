@@ -62,9 +62,15 @@ public class ThreadScheduler {
 
         org.catrobat.catroid.utils.PerformanceTracker.activeThreads += actions.size;
 
-        startThreadsInStartQueue();
-        runThreadsForOneTick(actions, delta);
-        stopThreadsInStopQueue(actions);
+        if (startQueue.size != 0) {
+            startThreadsInStartQueue();
+        }
+        if (state == RUNNING && actions.size != 0) {
+            runThreadsForOneTick(actions, delta);
+        }
+        if (stopQueue.size != 0) {
+            stopThreadsInStopQueue(actions);
+        }
     }
 
 	private void startThreadsInStartQueue() {

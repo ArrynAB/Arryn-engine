@@ -85,6 +85,11 @@ public class LookData implements Cloneable, Nameable, Serializable {
 	protected transient Pixmap pixmap = null;
 	transient TextureRegion textureRegion = null;
 
+	// File-backed clones share the GPU image, but keep independent UVs and pixmaps.
+	private transient CloneTextureGroup cloneTextureGroup;
+	private transient boolean runtimeClone;
+	private transient CloneTextureGroup acquiredCloneTextureGroup;
+
 	private transient CollisionInformation collisionInformation = null;
 
 	private boolean valid = true;
@@ -156,6 +161,10 @@ public class LookData implements Cloneable, Nameable, Serializable {
 	}
 
 	public void setFile(File file) {
+		if (runtimeClone && !Objects.equals(this.file, file)) {
+			dispose();
+			cloneTextureGroup = null;
+		}
 		this.file = file;
 		fileName = file.getName();
 	}
@@ -172,7 +181,12 @@ public class LookData implements Cloneable, Nameable, Serializable {
 			pixmap = null;
 		}
 		if (textureRegion != null) {
-			textureRegion.getTexture().dispose();
+			if (acquiredCloneTextureGroup != null) {
+				acquiredCloneTextureGroup.release();
+				acquiredCloneTextureGroup = null;
+			} else {
+				textureRegion.getTexture().dispose();
+			}
 			textureRegion = null;
 		}
 	}
@@ -189,13 +203,66 @@ public class LookData implements Cloneable, Nameable, Serializable {
 
 	public TextureRegion getTextureRegion() {
 		if (textureRegion == null) {
-			textureRegion = new TextureRegion(new Texture(getPixmap()));
+			if (runtimeClone && cloneTextureGroup != null && cloneTextureGroup.matches(file)) {
+				textureRegion = new TextureRegion(cloneTextureGroup.acquire(getPixmap()));
+				acquiredCloneTextureGroup = cloneTextureGroup;
+			} else {
+				textureRegion = new TextureRegion(new Texture(getPixmap()));
+			}
 		}
 		return textureRegion;
 	}
 
+	public LookData copyForRuntimeClone() {
+		LookData copy = new LookData(name, file);
+		if (cloneTextureGroup == null || !cloneTextureGroup.matches(file)) {
+			cloneTextureGroup = new CloneTextureGroup(file);
+		}
+		copy.cloneTextureGroup = cloneTextureGroup;
+		copy.runtimeClone = true;
+		return copy;
+	}
+
+	private static final class CloneTextureGroup {
+		private final File file;
+		private final long modified;
+		private final long length;
+		private final SharedCloneResource<Texture> resource = new SharedCloneResource<>(Texture::dispose);
+
+		CloneTextureGroup(File file) {
+			this.file = file;
+			modified = file.lastModified();
+			length = file.length();
+		}
+
+		boolean matches(File candidate) {
+			return file.equals(candidate) && modified == candidate.lastModified()
+					&& length == candidate.length();
+		}
+
+		Texture acquire(Pixmap pixmap) {
+			return resource.acquire(() -> new Texture(pixmap));
+		}
+
+		void release() {
+			resource.release();
+		}
+	}
+
 	@VisibleForTesting
 	public void setTextureRegion(TextureRegion textureRegion) {
+		if (this.textureRegion == textureRegion) {
+			return;
+		}
+		if (acquiredCloneTextureGroup != null) {
+			if (textureRegion != null && this.textureRegion.getTexture() == textureRegion.getTexture()) {
+				this.textureRegion = textureRegion;
+				return;
+			}
+			acquiredCloneTextureGroup.release();
+			acquiredCloneTextureGroup = null;
+		}
+		runtimeClone = false;
 		this.textureRegion = textureRegion;
 	}
 
@@ -217,6 +284,8 @@ public class LookData implements Cloneable, Nameable, Serializable {
 
 	@VisibleForTesting
 	public void setPixmap(Pixmap pixmap) {
+		// Explicitly supplied pixels may differ from the source file.
+		runtimeClone = false;
 		this.pixmap = pixmap;
 	}
 
