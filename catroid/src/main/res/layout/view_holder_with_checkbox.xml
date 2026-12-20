@@ -31,10 +31,12 @@
     android:minHeight="@dimen/view_holder_height"
     android:paddingStart="@dimen/view_holder_padding"
     android:paddingEnd="@dimen/view_holder_padding_small"
-    android:layout_marginTop="?attr/element_spacing"
-    android:layout_marginBottom="?attr/element_spacing"
+    android:layout_marginTop="4dp"
+    android:layout_marginStart="10dp"
+    android:layout_marginEnd="10dp"
+    android:layout_marginBottom="4dp"
     tools:ignore="Overdraw"
-    android:background="@drawable/button_background_selector"
+    android:background="@drawable/arryn_list_row"
     android:tag="button_background">
 
     <CheckBox
@@ -67,7 +69,7 @@
             android:layout_marginEnd="@dimen/img_margin"
             app:cardCornerRadius="10dp"
             app:strokeWidth="1dp"
-            app:strokeColor="@color/button_border_top"
+            app:strokeColor="@color/arryn_line"
             app:cardElevation="0dp">
 
                 <ImageView
@@ -91,7 +93,7 @@
                 android:id="@+id/title_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="@color/view_holder_item_title"
+                android:textColor="@color/arryn_ink"
                 android:textSize="?attr/large"
                 android:textStyle="bold"/>
 
@@ -99,7 +101,7 @@
                 android:id="@+id/details_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="@color/view_holder_item_details" />
+                android:textColor="@color/arryn_subtle" />
         </LinearLayout>
 
         <ImageButton
@@ -108,7 +110,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="0"
             android:gravity="center_vertical"
-            android:backgroundTint="@color/accent"
+            android:backgroundTint="@color/arryn_red"
             android:background="@drawable/ic_more_vert"
             android:visibility="visible"
             android:contentDescription="@string/settings"/>

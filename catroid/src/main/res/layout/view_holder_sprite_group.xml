@@ -28,11 +28,13 @@
     android:minHeight="@dimen/sprite_group_view_holder_height"
     android:paddingEnd="@dimen/view_holder_padding_small"
     android:paddingStart="@dimen/view_holder_padding"
-    android:layout_marginTop="?attr/element_spacing"
-    android:layout_marginBottom="?attr/element_spacing"
+    android:layout_marginTop="4dp"
+    android:layout_marginStart="10dp"
+    android:layout_marginEnd="10dp"
+    android:layout_marginBottom="4dp"
     xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="Overdraw"
-    android:background="@drawable/button_background_selector">
+    android:background="@drawable/arryn_list_row">
 
     <CheckBox
         android:id="@+id/checkbox"
@@ -63,7 +65,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_gravity="center_vertical"
-            android:textColor="@color/view_holder_item_title"
+            android:textColor="@color/arryn_ink"
             android:textSize="?attr/large"/>
 
         <ImageButton
@@ -71,7 +73,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
-            android:backgroundTint="@color/accent"
+            android:backgroundTint="@color/arryn_red"
             android:background="@drawable/ic_more_vert"
             android:layout_marginStart="@dimen/img_margin"
             android:visibility="visible" />

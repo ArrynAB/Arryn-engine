@@ -29,10 +29,12 @@
     android:minHeight="@dimen/view_holder_height"
     android:paddingStart="@dimen/view_holder_padding"
     android:paddingEnd="@dimen/view_holder_padding"
-    android:layout_marginTop="?attr/element_spacing"
-    android:layout_marginBottom="?attr/element_spacing"
+    android:layout_marginTop="4dp"
+    android:layout_marginStart="10dp"
+    android:layout_marginEnd="10dp"
+    android:layout_marginBottom="4dp"
     tools:ignore="Overdraw"
-    android:background="@drawable/button_background_selector">
+    android:background="@drawable/arryn_list_row">
 
     <CheckBox
         android:id="@+id/checkbox"
@@ -56,8 +58,8 @@
             android:layout_marginEnd="@dimen/img_margin"
             app:cardCornerRadius="10dp"
             app:strokeWidth="1dp"
-            app:strokeColor="@color/black"
-            app:cardElevation="10dp">
+            app:strokeColor="@color/arryn_line"
+            app:cardElevation="0dp">
 
 
             <ImageView
@@ -79,14 +81,14 @@
                 android:id="@+id/title_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="@color/view_holder_item_title"
+                android:textColor="@color/arryn_ink"
                 android:textSize="?attr/large"/>
 
             <TextView
                 android:id="@+id/details_view"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="@color/view_holder_item_details" />
+                android:textColor="@color/arryn_subtle" />
 
         </LinearLayout>
     </LinearLayout>

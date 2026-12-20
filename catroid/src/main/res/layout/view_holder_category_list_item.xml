@@ -32,13 +32,13 @@
     android:layout_marginBottom="?attr/element_spacing"
     xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="Overdraw"
-    android:background="@drawable/button_background_selector">
+    android:background="@drawable/arryn_list_row">
 
     <TextView
         android:id="@+id/title_view"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:textColor="@color/view_holder_item_title"
+        android:textColor="@color/arryn_ink"
         android:textSize="?attr/large"/>
 
 </LinearLayout>

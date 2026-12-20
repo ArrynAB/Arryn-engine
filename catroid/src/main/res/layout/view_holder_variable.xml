@@ -27,11 +27,13 @@
     android:minHeight="@dimen/user_data_view_holder_height"
     android:paddingStart="@dimen/view_holder_padding"
     android:paddingEnd="@dimen/view_holder_padding"
-    android:layout_marginTop="?attr/element_spacing"
-    android:layout_marginBottom="?attr/element_spacing"
+    android:layout_marginTop="4dp"
+    android:layout_marginStart="10dp"
+    android:layout_marginEnd="10dp"
+    android:layout_marginBottom="4dp"
     xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="Overdraw"
-    android:background="@drawable/button_background_selector">
+    android:background="@drawable/arryn_list_row">
 
     <CheckBox
         android:id="@+id/checkbox"
@@ -54,7 +56,7 @@
             android:layout_weight="1"
             android:paddingEnd="@dimen/details_spacing"
             android:paddingStart="@dimen/details_spacing"
-            android:textColor="@color/view_holder_item_title"
+            android:textColor="@color/arryn_ink"
             android:textSize="?attr/large"
             android:minWidth="@dimen/data_view_space"
             android:ellipsize="end"
@@ -66,7 +68,7 @@
             android:layout_height="wrap_content"
             android:minWidth="@dimen/data_view_space"
             android:layout_weight="1"
-            android:textColor="@color/solid_white"
+            android:textColor="@color/arryn_subtle"
             android:textSize="?attr/large"
             android:ellipsize="end"
             android:maxLines="1"/>
@@ -77,7 +79,7 @@
                android:layout_height="wrap_content"
                android:layout_weight="0"
                android:gravity="center_vertical"
-               android:backgroundTint="@color/accent"
+               android:backgroundTint="@color/arryn_red"
                android:background="@drawable/ic_more_vert"
                android:contentDescription="@string/settings"/>
 

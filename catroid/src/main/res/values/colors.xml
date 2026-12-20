@@ -24,48 +24,48 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Toolbar and Bottombar Colors -->
-    <color name="toolbar_background">#67483F</color>
+    <color name="toolbar_background">#A4253C</color>
     <color name="toolbar_icons">@color/solid_white</color>
 
     <!-- Text Colors -->
-    <color name="toolbar_title">#FFF8F3</color>
+    <color name="toolbar_title">#FFFFFF</color>
     <color name="checkbox_and_radio_button_description">@color/solid_white</color>
     <color name="dialog_title_and_text_view">@color/solid_white</color>
     <color name="view_holder_headline">@color/solid_white</color>
-    <color name="view_holder_item_title">#FFF0E5</color>
-    <color name="view_holder_item_details">#EBD9CF</color>
+    <color name="view_holder_item_title">#F7F3F4</color>
+    <color name="view_holder_item_details">#DDD8DB</color>
     <color name="spinner_icon_and_inactive_elements">@color/solid_white</color>
 
     <!-- Backgrounds -->
-    <color name="app_background_dark">#332621</color>
-    <color name="app_background">#44332E</color> <!--04223F-->
-    <color name="button_background">#674B42</color>
-    <color name="advertising_button_background">#A34D49</color>
-    <color name="button_bottom_bar">#674B42</color>
-    <color name="button_border_top">#96776A</color>
+    <color name="app_background_dark">#201E22</color>
+    <color name="app_background">#29262B</color> <!--04223F-->
+    <color name="button_background">#38353A</color>
+    <color name="advertising_button_background">#AC2941</color>
+    <color name="button_bottom_bar">#A4253C</color>
+    <color name="button_border_top">#5A555C</color>
 
     <!-- Accent Colors -->
-    <color name="accent">#E9B8A4</color>
+    <color name="accent">#F19CAF</color>
     <color name="brick_field_highlight">#33B5E5</color>
-    <color name="snackbar">#A34D49</color>
-    <color name="separator">#916F62</color>
-    <color name="action_button">#A34D49</color>
+    <color name="snackbar">#A4253C</color>
+    <color name="separator">#514D53</color>
+    <color name="action_button">#A4253C</color>
 
     <!-- Formula Editor Colors -->
     <color name="formula_editor_icon">#FFF</color>
     <color name="formula_editor_text">#FFF</color>
-    <color name="formula_editor_compute_button">#8E554C</color>
-    <color name="formula_editor_compute_button_pressed">#A4695C</color>
-    <color name="formula_editor_delete_button">#FFAB08</color>
-    <color name="formula_editor_delete_button_pressed">#FFC953</color>
-    <color name="formula_editor_toggle_functions_button">#8E554C</color>
-    <color name="formula_editor_toggle_functions_button_pressed">#A4695C</color>
-    <color name="formula_editor_category_button">#8E554C</color>
-    <color name="formula_editor_category_button_pressed">#A4695C</color>
-    <color name="formula_editor_symbol_button">#FFAB08</color>
-    <color name="formula_editor_symbol_button_pressed">#FFC953</color>
-    <color name="formula_editor_number_button">#5B433B</color>
-    <color name="formula_editor_number_button_pressed">#74564A</color>
+    <color name="formula_editor_compute_button">#A4253C</color>
+    <color name="formula_editor_compute_button_pressed">#BF3C50</color>
+    <color name="formula_editor_delete_button">#A4253C</color>
+    <color name="formula_editor_delete_button_pressed">#BF3C50</color>
+    <color name="formula_editor_toggle_functions_button">#A4253C</color>
+    <color name="formula_editor_toggle_functions_button_pressed">#BF3C50</color>
+    <color name="formula_editor_category_button">#A4253C</color>
+    <color name="formula_editor_category_button_pressed">#BF3C50</color>
+    <color name="formula_editor_symbol_button">#454048</color>
+    <color name="formula_editor_symbol_button_pressed">#5D555E</color>
+    <color name="formula_editor_number_button">#3D3940</color>
+    <color name="formula_editor_number_button_pressed">#514A53</color>
 
     <!-- Material Design Colors -->
     <color name="solid_black">#000</color>
@@ -139,19 +139,20 @@
      <color name="brick_color_neural">#5771f7</color>
     <color name="brick_color_threed">#fccb41</color>
 
-    <color name="surface_card">#5A4139</color>
-    <color name="surface_card_pressed">#805B50</color>
-    <color name="text_secondary">#D6C2B8</color>
+    <color name="surface_card">#343036</color>
+    <color name="surface_card_pressed">#51484F</color>
+    <color name="text_secondary">#D1CAD0</color>
     <color name="black_overlay">#66000000</color>
 
 
-    <!-- Arryn Engine: muted terracotta and warm paper surfaces -->
-    <color name="arryn_clay">#B29284</color>
-    <color name="arryn_paper">#FFF8F3</color>
-    <color name="arryn_ink">#372823</color>
-    <color name="arryn_red">#A34D49</color>
-    <color name="arryn_line">#D8BFB4</color>
-    <color name="arryn_soft">#E9D3C8</color>
-    <color name="arryn_subtle">#785C52</color>
-    <color name="arryn_ripple">#265A302B</color>
+    <!-- Arryn Engine: white, crimson, and graphite surfaces -->
+    <color name="arryn_clay">#F5F3F4</color>
+    <color name="arryn_paper">#FFFFFF</color>
+    <color name="arryn_ink">#29262B</color>
+    <color name="arryn_red">#A4253C</color>
+    <color name="arryn_line">#E3DFE2</color>
+    <color name="arryn_soft">#F7E6EA</color>
+    <color name="arryn_subtle">#635A62</color>
+    <color name="arryn_ripple">#20A4253C</color>
+    <color name="arryn_logo_background">#FFFFFF</color>
 </resources>

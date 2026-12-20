@@ -58,7 +58,7 @@
         android:layout_margin="12dp"
         android:contentDescription="@string/main_menu_new"
         app:tint="@color/solid_white"
-        app:backgroundTint="@color/button_background"
+        app:backgroundTint="@color/arryn_red"
         app:shapeAppearanceOverlay="@style/ShapeAppearance.NewCatroid.FAB"
         app:fabCustomSize="65dp"
         app:elevation="6dp" />
@@ -76,7 +76,7 @@
         android:layout_margin="12dp"
         android:contentDescription="@string/main_menu_new"
         app:tint="@color/solid_white"
-        app:backgroundTint="@color/button_background"
+        app:backgroundTint="@color/arryn_red"
         app:shapeAppearanceOverlay="@style/ShapeAppearance.NewCatroid.FAB"
         app:fabCustomSize="65dp"
         app:elevation="6dp" />
