@@ -25,6 +25,10 @@ package org.catrobat.catroid.utils;
 import android.graphics.PointF;
 import android.util.SparseIntArray;
 
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.math.Vector3;
+import com.badlogic.gdx.utils.viewport.Viewport;
+
 import org.catrobat.catroid.ProjectManager;
 import org.catrobat.catroid.content.EventWrapper;
 import org.catrobat.catroid.content.eventids.EventId;
@@ -56,6 +60,24 @@ public final class TouchUtil {
 
 		int index = currentlyTouchingPointersToTouchIndex.get(pointer);
 		touches.set(index, new PointF(x, y));
+	}
+
+	// Keep held fingers in world coordinates even when the camera moves.
+	// No artificial touch or drag events are generated.
+	public static void refreshActiveWorldPositions(Viewport viewport, Vector3 scratch) {
+		if (viewport == null || Gdx.input == null) {
+			return;
+		}
+		for (int i = 0; i < currentlyTouchingPointersToTouchIndex.size(); i++) {
+			int pointer = currentlyTouchingPointersToTouchIndex.keyAt(i);
+			if (!Gdx.input.isTouched(pointer)) {
+				continue;
+			}
+			scratch.set(Gdx.input.getX(pointer), Gdx.input.getY(pointer), 0f);
+			viewport.unproject(scratch);
+			int index = currentlyTouchingPointersToTouchIndex.valueAt(i);
+			touches.get(index).set(scratch.x, scratch.y);
+		}
 	}
 
 	public static void touchDown(float x, float y, int pointer) {

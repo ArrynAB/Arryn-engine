@@ -322,7 +322,7 @@ public class StageListener implements ApplicationListener {
         public float originalScaleY;
     }
 
-    private final java.util.Map<Sprite, PinnedState> pinnedSprites = new java.util.HashMap<>();
+    private final java.util.Map<Sprite, CameraPinnedTransform> pinnedSprites = new java.util.HashMap<>();
 
     public void create() {
         isFirstResize = true;
@@ -579,31 +579,18 @@ public class StageListener implements ApplicationListener {
 	}
 
     public void pinSpriteToCamera(Sprite sprite) {
-        if (sprite == null || camera == null) return;
+        if (sprite == null || sprite.look == null || camera == null
+                || !Float.isFinite(camera.zoom) || camera.zoom <= 0f
+                || pinnedSprites.containsKey(sprite)) {
+            return;
+        }
 
-        float worldX = sprite.look.getX();
-        float worldY = sprite.look.getY();
-
-        float dx = worldX - camera.position.x;
-        float dy = worldY - camera.position.y;
-
-
-        float cos = com.badlogic.gdx.math.MathUtils.cosDeg(-cameraRotation);
-        float sin = com.badlogic.gdx.math.MathUtils.sinDeg(-cameraRotation);
-        float unrotatedX = dx * cos - dy * sin;
-        float unrotatedY = dx * sin + dy * cos;
-
-        float baseRx = unrotatedX / camera.zoom;
-        float baseRy = unrotatedY / camera.zoom;
-
-        PinnedState state = new PinnedState();
-        state.rx = baseRx;
-        state.ry = baseRy;
-        state.originalRotation = sprite.look.getRotation() - cameraRotation;
-        state.originalScaleX = sprite.look.getScaleX() / camera.zoom;
-        state.originalScaleY = sprite.look.getScaleY() / camera.zoom;
-
-        pinnedSprites.put(sprite, state);
+        Look look = sprite.look;
+        pinnedSprites.put(sprite, new CameraPinnedTransform(
+                look.getX() + look.getWidth() / 2f,
+                look.getY() + look.getHeight() / 2f,
+                look.getRotation(), look.getScaleX(), look.getScaleY(),
+                camera.position.x, camera.position.y, cameraRotation, camera.zoom));
     }
 
     public void unpinSpriteFromCamera(Sprite sprite) {
@@ -612,32 +599,34 @@ public class StageListener implements ApplicationListener {
     }
 
     private void updatePinnedSprites() {
-        if (pinnedSprites.isEmpty() || camera == null) return;
+        if (pinnedSprites.isEmpty() || camera == null
+                || !Float.isFinite(camera.zoom) || camera.zoom <= 0f) return;
 
-        float cos = com.badlogic.gdx.math.MathUtils.cosDeg(cameraRotation);
-        float sin = com.badlogic.gdx.math.MathUtils.sinDeg(cameraRotation);
+        for (java.util.Map.Entry<Sprite, CameraPinnedTransform> entry : pinnedSprites.entrySet()) {
+            Look look = entry.getKey().look;
+            if (look == null || look.getStage() != stage) continue;
 
-        for (java.util.Map.Entry<Sprite, PinnedState> entry : pinnedSprites.entrySet()) {
-            Sprite sprite = entry.getKey();
-            PinnedState state = entry.getValue();
+            CameraPinnedTransform transform = entry.getValue();
+            float centerX = look.getX() + look.getWidth() / 2f;
+            float centerY = look.getY() + look.getHeight() / 2f;
+            transform.update(
+                    centerX, centerY, look.getRotation(), look.getScaleX(), look.getScaleY(),
+                    camera.position.x, camera.position.y, cameraRotation, camera.zoom);
 
-            float sx = state.rx * camera.zoom;
-            float sy = state.ry * camera.zoom;
-
-            float worldOffsetX = sx * cos - sy * sin;
-            float worldOffsetY = sx * sin + sy * cos;
-
-            sprite.look.setPosition(
-                    camera.position.x + worldOffsetX,
-                    camera.position.y + worldOffsetY
-            );
-
-            sprite.look.setScale(
-                    state.originalScaleX * camera.zoom,
-                    state.originalScaleY * camera.zoom
-            );
-
-            sprite.look.setRotation(state.originalRotation + cameraRotation);
+            if (centerX != transform.x || centerY != transform.y) {
+                look.setPosition(transform.x - look.getWidth() / 2f,
+                        transform.y - look.getHeight() / 2f);
+            }
+            if (look.getScaleX() != transform.scaleX || look.getScaleY() != transform.scaleY) {
+                look.setScale(transform.scaleX, transform.scaleY);
+            }
+            if (look.getRotation() != transform.rotation) {
+                look.setRotation(transform.rotation);
+            }
+            transform.recordApplied(
+                    look.getX() + look.getWidth() / 2f,
+                    look.getY() + look.getHeight() / 2f,
+                    look.getRotation(), look.getScaleX(), look.getScaleY());
         }
     }
 
@@ -1006,6 +995,7 @@ public class StageListener implements ApplicationListener {
 		}
 		boolean removedSprite = sprites.remove(sprite);
 		if (removedSprite) {
+            pinnedSprites.remove(sprite);
 			sprite.look.destroy();
 			sprite.invalidate();
             cacheBeforeUpdateScripts();
@@ -1727,6 +1717,7 @@ public class StageListener implements ApplicationListener {
             if (!finished) {
                 updatePinnedSprites();
             }
+            TouchUtil.refreshActiveWorldPositions(viewPort, tempVec3ForTouch);
             org.catrobat.catroid.common.NativeViewBindingManager.updateBindings(camera, viewPort);
             org.catrobat.catroid.content.RenderTextureManager.INSTANCE.renderAllTargets(batch);
             batch.setProjectionMatrix(camera.combined);
