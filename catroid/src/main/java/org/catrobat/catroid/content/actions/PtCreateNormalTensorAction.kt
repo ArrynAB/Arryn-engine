@@ -21,7 +21,12 @@ class PtCreateNormalTensorAction : TemporalAction() {
         val isTrainable = (trainableFormula?.interpretFloat(scope) ?: 0.0f) > 0.5f
 
         val shape = shapeRaw.split(",")
-            .mapNotNull { it.trim().toIntOrNull() }
+            .map { part ->
+                part.trim().toIntOrNull()?.takeIf { it > 0 } ?: run {
+                    android.util.Log.w("PocketTensor", "Invalid tensor shape: $shapeRaw")
+                    return
+                }
+            }
             .toIntArray()
 
         if (shape.isNotEmpty()) {

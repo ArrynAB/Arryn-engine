@@ -51,6 +51,7 @@ public class MLBridge {
     //public static native float nativeGetTensorValueByIndex(String name, int index);
 
     public static void test() {
+        nativeSetTrainingMode(true);
         nativeCreateTensor("x", new int[]{1, 1}, 2.0f, false);
         nativeCreateTensor("w", new int[]{1, 1}, 0.5f, true);
         nativeCreateTensor("target", new int[]{1, 1}, 10.0f, false);

@@ -1,4 +1,7 @@
+#ifndef POCKETENSOR_HOST_TEST
 #include <jni.h>
+#include <android/log.h>
+#endif
 #include <map>
 #include <string>
 #include <mutex>
@@ -11,7 +14,28 @@
 #include <cstring>
 #include <random>
 #include <memory>
-#include <android/log.h>
+#include <limits>
+#include <stdexcept>
+#include <unordered_set>
+#include <cstdio>
+
+static bool checked_shape_size(const std::vector<int>& shape, int& size) {
+    if (shape.empty()) return false;
+    size = 1;
+    for (int dim : shape) {
+        if (dim <= 0 || size > std::numeric_limits<int>::max() / dim) return false;
+        size *= dim;
+    }
+    return true;
+}
+
+static void tensor_error(const char* operation, const char* reason) {
+#ifndef POCKETENSOR_HOST_TEST
+    __android_log_print(ANDROID_LOG_WARN, "PocketTensor", "%s: %s", operation, reason);
+#else
+    std::fprintf(stderr, "PocketTensor %s: %s\n", operation, reason);
+#endif
+}
 
 struct CatroidTensor {
     std::string name;
@@ -20,17 +44,17 @@ struct CatroidTensor {
     std::vector<float> grad;
     int total_size;
     bool trainable;
+    bool parameter;
 
-    CatroidTensor(std::vector<int> s, float val, bool train, std::string n = "")
-            : shape(s), trainable(train), name(n) {
-        total_size = 1;
-        for (int d : s) total_size *= d;
+    CatroidTensor(std::vector<int> s, float val, bool train, std::string n = "", bool param = false)
+            : name(n), shape(s), trainable(train), parameter(train && param) {
+        if (!checked_shape_size(shape, total_size)) throw std::invalid_argument("Invalid or overflowing tensor shape");
         data.assign(total_size, val);
         if (trainable) grad.assign(total_size, 0.0f);
     }
 
     void zero_grad() {
-        if (trainable) std::fill(grad.begin(), grad.end(), 0.0f);
+        std::fill(grad.begin(), grad.end(), 0.0f);
     }
 };
 
@@ -56,7 +80,7 @@ static std::mt19937 rng(std::random_device{}());
 static bool g_IsTraining = false;
 
 void init_xavier(std::vector<float>& data, int fan_in, int fan_out) {
-    float limit = sqrt(6.0f / (fan_in + fan_out));
+    float limit = std::sqrt(6.0f / (static_cast<float>(fan_in) + fan_out));
     std::uniform_real_distribution<float> dist(-limit, limit);
     for (float &v : data) v = dist(rng);
 }
@@ -91,17 +115,112 @@ void kernel_mul_backward(OpNode& node) {
     if (node.input_b->trainable) for (int i = 0; i < node.output->total_size; ++i) node.input_b->grad[i % node.input_b->total_size] += node.output->grad[i] * node.input_a->data[i];
 }
 
-void kernel_matmul_forward(const std::shared_ptr<CatroidTensor>& A, const std::shared_ptr<CatroidTensor>& B, std::shared_ptr<CatroidTensor>& C) {
-    int M = A->shape[0], K = A->shape[1], N = B->shape[1];
+// Matmul promotes vectors to row/column matrices and broadcasts leading batch axes.
+struct MatmulPlan {
+    int m, k, n;
+    int a_batch_rank, b_batch_rank;
+    int batches = 1;
+    std::vector<int> batch_shape;
+    std::vector<int> output_shape;
+
+    bool initialize(const std::vector<int>& a, const std::vector<int>& b) {
+        int size;
+        if (!checked_shape_size(a, size) || !checked_shape_size(b, size)) return false;
+        bool av = a.size() == 1, bv = b.size() == 1;
+        m = av ? 1 : a[a.size() - 2];
+        k = a.back();
+        n = bv ? 1 : b.back();
+        if (k != (bv ? b[0] : b[b.size() - 2])) return false;
+
+        a_batch_rank = av ? 0 : static_cast<int>(a.size()) - 2;
+        b_batch_rank = bv ? 0 : static_cast<int>(b.size()) - 2;
+        int rank = std::max(a_batch_rank, b_batch_rank);
+        batch_shape.assign(rank, 1);
+        for (int i = 0; i < rank; ++i) {
+            int ai = i - (rank - a_batch_rank), bi = i - (rank - b_batch_rank);
+            int ad = ai < 0 ? 1 : a[ai], bd = bi < 0 ? 1 : b[bi];
+            if (ad != bd && ad != 1 && bd != 1) return false;
+            batch_shape[i] = std::max(ad, bd);
+        }
+        output_shape = batch_shape;
+        if (!av) output_shape.push_back(m);
+        if (!bv) output_shape.push_back(n);
+        if (output_shape.empty()) output_shape.push_back(1); // PocketTensor scalar convention
+        if (!checked_shape_size(output_shape, size)) return false;
+        batches = size / m / n;
+        return true;
+    }
+
+    void offsets(int batch, const std::vector<int>& a, const std::vector<int>& b,
+                 int& a_offset, int& b_offset) const {
+        int a_stride = m * k, b_stride = k * n;
+        a_offset = b_offset = 0;
+        int rank = static_cast<int>(batch_shape.size());
+        for (int i = rank - 1; i >= 0; --i) {
+            int coord = batch % batch_shape[i];
+            batch /= batch_shape[i];
+            int ai = i - (rank - a_batch_rank), bi = i - (rank - b_batch_rank);
+            if (ai >= 0) {
+                if (a[ai] != 1) a_offset += coord * a_stride;
+                a_stride *= a[ai];
+            }
+            if (bi >= 0) {
+                if (b[bi] != 1) b_offset += coord * b_stride;
+                b_stride *= b[bi];
+            }
+        }
+    }
+};
+
+bool kernel_matmul_forward(const std::shared_ptr<CatroidTensor>& A, const std::shared_ptr<CatroidTensor>& B, std::shared_ptr<CatroidTensor>& C) {
+    MatmulPlan plan;
+    if (!A || !B || !C || !plan.initialize(A->shape, B->shape) ||
+        C->total_size != plan.batches * plan.m * plan.n) return false;
+    int M = plan.m, K = plan.k, N = plan.n;
     std::fill(C->data.begin(), C->data.end(), 0.0f);
-    const float* a_ptr = A->data.data(); const float* b_ptr = B->data.data(); float* c_ptr = C->data.data();
-    for (int i = 0; i < M; ++i) for (int k = 0; k < K; ++k) { float a_val = a_ptr[i * K + k]; for (int j = 0; j < N; ++j) c_ptr[i * N + j] += a_val * b_ptr[k * N + j]; }
+    for (int batch = 0; batch < plan.batches; ++batch) {
+        int ao, bo;
+        plan.offsets(batch, A->shape, B->shape, ao, bo);
+        const float* a = A->data.data() + ao;
+        const float* b = B->data.data() + bo;
+        float* c = C->data.data() + batch * M * N;
+        for (int i = 0; i < M; ++i) {
+            for (int k = 0; k < K; ++k) {
+                float val = a[i * K + k];
+                for (int j = 0; j < N; ++j) c[i * N + j] += val * b[k * N + j];
+            }
+        }
+    }
+    return true;
 }
 void kernel_matmul_backward(OpNode& node) {
     auto A = node.input_a; auto B = node.input_b; auto C = node.output;
-    int M = A->shape[0], K = A->shape[1], N = B->shape[1];
-    if (A->trainable) for (int i = 0; i < M; ++i) for (int j = 0; j < N; ++j) { float grad_val = C->grad[i * N + j]; for (int k = 0; k < K; ++k) A->grad[i * K + k] += grad_val * B->data[k * N + j]; }
-    if (B->trainable) for (int k = 0; k < K; ++k) for (int i = 0; i < M; ++i) { float a_val = A->data[i * K + k]; for (int j = 0; j < N; ++j) B->grad[k * N + j] += a_val * C->grad[i * N + j]; }
+    MatmulPlan plan;
+    if (!A || !B || !C || !plan.initialize(A->shape, B->shape) ||
+        C->total_size != plan.batches * plan.m * plan.n ||
+        C->grad.size() != static_cast<size_t>(C->total_size)) return;
+    int M = plan.m, K = plan.k, N = plan.n;
+    for (int batch = 0; batch < plan.batches; ++batch) {
+        int ao, bo;
+        plan.offsets(batch, A->shape, B->shape, ao, bo);
+        const float* a = A->data.data() + ao;
+        const float* b = B->data.data() + bo;
+        const float* dc = C->grad.data() + batch * M * N;
+        if (A->trainable) {
+            float* da = A->grad.data() + ao;
+            for (int i = 0; i < M; ++i)
+                for (int k = 0; k < K; ++k)
+                    for (int j = 0; j < N; ++j)
+                        da[i * K + k] += dc[i * N + j] * b[k * N + j];
+        }
+        if (B->trainable) {
+            float* db = B->grad.data() + bo;
+            for (int k = 0; k < K; ++k)
+                for (int i = 0; i < M; ++i)
+                    for (int j = 0; j < N; ++j)
+                        db[k * N + j] += a[i * K + k] * dc[i * N + j];
+        }
+    }
 }
 
 void kernel_relu_forward(const std::shared_ptr<CatroidTensor>& A, std::shared_ptr<CatroidTensor>& C) { for (int i = 0; i < A->total_size; ++i) C->data[i] = std::max(0.0f, A->data[i]); }
@@ -114,10 +233,11 @@ void kernel_tanh_forward(const std::shared_ptr<CatroidTensor>& A, std::shared_pt
 void kernel_tanh_backward(OpNode& node) { if (!node.input_a->trainable) return; for (int i = 0; i < node.output->total_size; ++i) { float val = node.output->data[i]; node.input_a->grad[i] += node.output->grad[i] * (1.0f - val * val); } }
 
 void kernel_softmax_forward(const std::shared_ptr<CatroidTensor>& A, std::shared_ptr<CatroidTensor>& C) {
-    int rows = A->shape.size() > 1 ? A->shape[0] : 1;
     int cols = A->shape.back();
+    int rows = A->total_size / cols;
     for (int i = 0; i < rows; ++i) {
-        float max_val = -1e9f; int offset = i * cols;
+        int offset = i * cols;
+        float max_val = A->data[offset];
         for (int j = 0; j < cols; ++j) max_val = std::max(max_val, A->data[offset + j]);
         float sum = 0.0f;
         for (int j = 0; j < cols; ++j) { float val = std::exp(A->data[offset + j] - max_val); C->data[offset + j] = val; sum += val; }
@@ -126,7 +246,14 @@ void kernel_softmax_forward(const std::shared_ptr<CatroidTensor>& A, std::shared
 }
 void kernel_softmax_backward(OpNode& node) {
     auto S = node.output; auto A = node.input_a; if (!A->trainable) return;
-    for(int i=0; i < S->total_size; ++i) A->grad[i] += S->grad[i];
+    int cols = S->shape.back();
+    for (int offset = 0; offset < S->total_size; offset += cols) {
+        float dot = 0.0f;
+        for (int j = 0; j < cols; ++j) dot += S->grad[offset + j] * S->data[offset + j];
+        for (int j = 0; j < cols; ++j) {
+            A->grad[offset + j] += S->data[offset + j] * (S->grad[offset + j] - dot);
+        }
+    }
 }
 
 void kernel_mse_loss_forward(const std::shared_ptr<CatroidTensor>& Pred, const std::shared_ptr<CatroidTensor>& Target, std::shared_ptr<CatroidTensor>& Loss) {
@@ -136,9 +263,12 @@ void kernel_mse_loss_forward(const std::shared_ptr<CatroidTensor>& Pred, const s
 }
 void kernel_mse_loss_backward(OpNode& node) {
     auto Pred = node.input_a; auto Target = node.input_b;
-    if (!Pred->trainable) return;
-    float scale = 2.0f / Pred->total_size;
-    for(int i=0; i < Pred->total_size; i++) Pred->grad[i] += scale * (Pred->data[i] - Target->data[i]);
+    float scale = 2.0f * node.output->grad[0] / Pred->total_size;
+    for (int i = 0; i < Pred->total_size; ++i) {
+        float delta = scale * (Pred->data[i] - Target->data[i]);
+        if (Pred->trainable) Pred->grad[i] += delta;
+        if (Target->trainable) Target->grad[i] -= delta;
+    }
 }
 
 void kernel_sum_forward(const std::shared_ptr<CatroidTensor>& A, std::shared_ptr<CatroidTensor>& C) {
@@ -151,8 +281,8 @@ void kernel_sum_backward(OpNode& node) {
 }
 
 void kernel_layernorm_forward(const std::shared_ptr<CatroidTensor>& A, std::shared_ptr<CatroidTensor>& C) {
-    int rows = A->shape.size() > 1 ? A->shape[0] : 1;
     int cols = A->shape.back();
+    int rows = A->total_size / cols;
     const float eps = 1e-5f;
     for (int r = 0; r < rows; ++r) {
         int offset = r * cols;
@@ -169,8 +299,8 @@ void kernel_layernorm_forward(const std::shared_ptr<CatroidTensor>& A, std::shar
 void kernel_layernorm_backward(OpNode& node) {
     auto A = node.input_a; auto C = node.output;
     if (!A->trainable) return;
-    int rows = A->shape.size() > 1 ? A->shape[0] : 1;
     int cols = A->shape.back();
+    int rows = A->total_size / cols;
     const float eps = 1e-5f;
     for (int r = 0; r < rows; ++r) {
         int offset = r * cols;
@@ -241,13 +371,13 @@ void kernel_math_ops_backward(OpNode& node) {
 }
 
 void kernel_slice_forward(const std::shared_ptr<CatroidTensor>& A, std::shared_ptr<CatroidTensor>& C, int start_col, int end_col) {
-    int rows = A->shape[0], in_cols = A->shape[1], out_cols = end_col - start_col;
+    int in_cols = A->shape.back(), rows = A->total_size / in_cols, out_cols = end_col - start_col;
     for (int r = 0; r < rows; ++r) for (int c = 0; c < out_cols; ++c) C->data[r * out_cols + c] = A->data[r * in_cols + start_col + c];
 }
 void kernel_slice_backward(OpNode& node, int start_col, int end_col) {
     auto A = node.input_a; auto C = node.output;
     if (!A->trainable) return;
-    int rows = A->shape[0], in_cols = A->shape[1], out_cols = end_col - start_col;
+    int in_cols = A->shape.back(), rows = A->total_size / in_cols, out_cols = end_col - start_col;
     for (int r = 0; r < rows; ++r) for (int c = 0; c < out_cols; ++c) A->grad[r * in_cols + start_col + c] += C->grad[r * out_cols + c];
 }
 
@@ -271,9 +401,9 @@ void kernel_flatten_backward(OpNode& node) {
 void exec_layer_attention(const std::string& name, const std::string& input_n, const std::string& output_n, int embed_dim) {
     std::string wq_name = name + "_wq", wk_name = name + "_wk", wv_name = name + "_wv";
     if (g_Tensors.find(wq_name) == g_Tensors.end()) {
-        auto wq = std::make_shared<CatroidTensor>(std::vector<int>{embed_dim, embed_dim}, 0.0f, true, wq_name);
-        auto wk = std::make_shared<CatroidTensor>(std::vector<int>{embed_dim, embed_dim}, 0.0f, true, wk_name);
-        auto wv = std::make_shared<CatroidTensor>(std::vector<int>{embed_dim, embed_dim}, 0.0f, true, wv_name);
+        auto wq = std::make_shared<CatroidTensor>(std::vector<int>{embed_dim, embed_dim}, 0.0f, true, wq_name, true);
+        auto wk = std::make_shared<CatroidTensor>(std::vector<int>{embed_dim, embed_dim}, 0.0f, true, wk_name, true);
+        auto wv = std::make_shared<CatroidTensor>(std::vector<int>{embed_dim, embed_dim}, 0.0f, true, wv_name, true);
         init_xavier(wq->data, embed_dim, embed_dim);
         init_xavier(wk->data, embed_dim, embed_dim);
         init_xavier(wv->data, embed_dim, embed_dim);
@@ -281,6 +411,11 @@ void exec_layer_attention(const std::string& name, const std::string& input_n, c
     }
 
     auto X = g_Tensors[input_n]; auto WQ = g_Tensors[wq_name]; auto WK = g_Tensors[wk_name]; auto WV = g_Tensors[wv_name];
+    if (X->shape.size() != 2 || X->shape[1] != embed_dim ||
+        WQ->shape != std::vector<int>{embed_dim, embed_dim} ||
+        WK->shape != WQ->shape || WV->shape != WQ->shape) {
+        tensor_error("attention", "Invalid input or weight shape"); return;
+    }
     int batch_size = X->shape[0];
 
     auto Q = std::make_shared<CatroidTensor>(std::vector<int>{batch_size, embed_dim}, 0.0f, g_IsTraining, name + "_Q");
@@ -303,11 +438,13 @@ void exec_layer_attention(const std::string& name, const std::string& input_n, c
     if (g_IsTraining) g_Tape.push_back({"matmul", Q, KT, Scores});
 
     float scale = 1.0f / std::sqrt((float)embed_dim);
-    for (int i = 0; i < Scores->total_size; ++i) Scores->data[i] *= scale;
+    auto ScaledScores = std::make_shared<CatroidTensor>(Scores->shape, 0.0f, g_IsTraining, name + "_scaled_scores");
+    for (int i = 0; i < Scores->total_size; ++i) ScaledScores->data[i] = Scores->data[i] * scale;
+    if (g_IsTraining) g_Tape.push_back({"attention_scale", Scores, nullptr, ScaledScores, {embed_dim}});
 
     auto AttnWeights = std::make_shared<CatroidTensor>(Scores->shape, 0.0f, g_IsTraining, name + "_attn_weights");
-    kernel_softmax_forward(Scores, AttnWeights);
-    if (g_IsTraining) g_Tape.push_back({"softmax", Scores, nullptr, AttnWeights});
+    kernel_softmax_forward(ScaledScores, AttnWeights);
+    if (g_IsTraining) g_Tape.push_back({"softmax", ScaledScores, nullptr, AttnWeights});
 
     auto Out = std::make_shared<CatroidTensor>(std::vector<int>{batch_size, embed_dim}, 0.0f, g_IsTraining, output_n);
     kernel_matmul_forward(AttnWeights, V, Out);
@@ -322,15 +459,17 @@ void kernel_cross_entropy_forward(const std::shared_ptr<CatroidTensor>& Pred, co
         float p = std::max(eps, std::min(1.0f - eps, Pred->data[i]));
         total_loss -= Target->data[i] * std::log(p);
     }
-    Loss->data[0] = total_loss / (Pred->shape.size() > 1 ? Pred->shape[0] : 1);
+    Loss->data[0] = total_loss / (Pred->total_size / Pred->shape.back());
 }
 void kernel_cross_entropy_backward(OpNode& node) {
     auto Pred = node.input_a; auto Target = node.input_b;
-    if (!Pred->trainable) return;
     const float eps = 1e-7f;
-    for (int i = 0; i < Pred->total_size; i++) {
+    float scale = node.output->grad[0] / (Pred->total_size / Pred->shape.back());
+    for (int i = 0; i < Pred->total_size; ++i) {
         float p = std::max(eps, std::min(1.0f - eps, Pred->data[i]));
-        Pred->grad[i] += (-Target->data[i] / p) * node.output->grad[0];
+        if (Pred->trainable && Pred->data[i] >= eps && Pred->data[i] <= 1.0f - eps)
+            Pred->grad[i] += -Target->data[i] / p * scale;
+        if (Target->trainable) Target->grad[i] += -std::log(p) * scale;
     }
 }
 
@@ -352,7 +491,10 @@ void kernel_concat_backward(OpNode& node) {
 
 void kernel_dropout_forward(const std::shared_ptr<CatroidTensor>& A, std::shared_ptr<CatroidTensor>& C, float p, std::vector<float>& mask) {
     mask.resize(A->total_size);
-    if (g_IsTraining && p > 0.0f) {
+    if (g_IsTraining && p >= 1.0f) {
+        std::fill(C->data.begin(), C->data.end(), 0.0f);
+        std::fill(mask.begin(), mask.end(), 0.0f);
+    } else if (g_IsTraining && p > 0.0f) {
         float scale = 1.0f / (1.0f - p);
         std::uniform_real_distribution<float> dist(0.0f, 1.0f);
         for (int i = 0; i < A->total_size; ++i) {
@@ -376,7 +518,8 @@ void kernel_dropout_backward(OpNode& node) {
 void kernel_embedding_forward(const std::shared_ptr<CatroidTensor>& Weight, const std::shared_ptr<CatroidTensor>& InputIDs, std::shared_ptr<CatroidTensor>& Output) {
     int num_indices = InputIDs->total_size, emb_dim = Weight->shape[1], vocab_size = Weight->shape[0];
     for (int i = 0; i < num_indices; ++i) {
-        int idx = static_cast<int>(InputIDs->data[i]);
+        float id = InputIDs->data[i];
+        int idx = std::isfinite(id) && id >= 0.0f && static_cast<double>(id) < vocab_size ? static_cast<int>(id) : -1;
         if (idx >= 0 && idx < vocab_size) std::copy(Weight->data.begin() + idx * emb_dim, Weight->data.begin() + (idx + 1) * emb_dim, Output->data.begin() + i * emb_dim);
         else std::fill(Output->data.begin() + i * emb_dim, Output->data.begin() + (i + 1) * emb_dim, 0.0f);
     }
@@ -386,13 +529,14 @@ void kernel_embedding_backward(OpNode& node) {
     if (!Weight->trainable) return;
     int num_indices = InputIDs->total_size, emb_dim = Weight->shape[1], vocab_size = Weight->shape[0];
     for (int i = 0; i < num_indices; ++i) {
-        int idx = static_cast<int>(InputIDs->data[i]);
+        float id = InputIDs->data[i];
+        int idx = std::isfinite(id) && id >= 0.0f && static_cast<double>(id) < vocab_size ? static_cast<int>(id) : -1;
         if (idx >= 0 && idx < vocab_size) for (int d = 0; d < emb_dim; ++d) Weight->grad[idx * emb_dim + d] += Output->grad[i * emb_dim + d];
     }
 }
 
 void kernel_maxpool2d_forward(const std::shared_ptr<CatroidTensor>& A, std::shared_ptr<CatroidTensor>& C, int pool_size, int stride, std::vector<int>& max_indices) {
-    int in_h = A->shape.size() >= 2 ? A->shape[A->shape.size() - 2] : A->shape[0];
+    int in_h = A->shape.size() >= 2 ? A->shape[A->shape.size() - 2] : 1;
     int in_w = A->shape.back();
     int channels = std::max(1, A->total_size / (in_h * in_w));
     int out_h = (in_h - pool_size) / stride + 1, out_w = (in_w - pool_size) / stride + 1;
@@ -400,14 +544,14 @@ void kernel_maxpool2d_forward(const std::shared_ptr<CatroidTensor>& A, std::shar
     for (int c = 0; c < channels; ++c) {
         for (int oh = 0; oh < out_h; ++oh) {
             for (int ow = 0; ow < out_w; ++ow) {
-                float max_val = -1e9f; int max_idx = -1;
+                float max_val = -std::numeric_limits<float>::infinity(); int max_idx = -1;
                 int ih_base = oh * stride, iw_base = ow * stride;
                 for (int kh = 0; kh < pool_size; ++kh) {
                     for (int kw = 0; kw < pool_size; ++kw) {
                         int ih = ih_base + kh, iw = iw_base + kw;
                         if (ih < in_h && iw < in_w) {
                             int idx = (c * in_h + ih) * in_w + iw;
-                            if (A->data[idx] > max_val) { max_val = A->data[idx]; max_idx = idx; }
+                            if (max_idx < 0 || A->data[idx] > max_val) { max_val = A->data[idx]; max_idx = idx; }
                         }
                     }
                 }
@@ -431,14 +575,18 @@ void exec_layer_lstm_cell(const std::string& name, const std::string& input_n, c
     std::string w_name = name + "_w", b_name = name + "_b";
     int concat_dim = in_dim + hidden_dim;
     if (g_Tensors.find(w_name) == g_Tensors.end()) {
-        auto w = std::make_shared<CatroidTensor>(std::vector<int>{concat_dim, 4 * hidden_dim}, 0.0f, true, w_name);
+        auto w = std::make_shared<CatroidTensor>(std::vector<int>{concat_dim, 4 * hidden_dim}, 0.0f, true, w_name, true);
         init_xavier(w->data, concat_dim, 4 * hidden_dim);
         g_Tensors[w_name] = w;
-        g_Tensors[b_name] = std::make_shared<CatroidTensor>(std::vector<int>{1, 4 * hidden_dim}, 0.0f, true, b_name);
+        g_Tensors[b_name] = std::make_shared<CatroidTensor>(std::vector<int>{1, 4 * hidden_dim}, 0.0f, true, b_name, true);
     }
 
     auto X = g_Tensors[input_n]; auto Hin = g_Tensors[h_in_n]; auto Cin = g_Tensors[c_in_n];
     auto W = g_Tensors[w_name]; auto B = g_Tensors[b_name];
+    if (X->shape.size() != 2 || X->shape[1] != in_dim || Hin->shape != std::vector<int>{X->shape[0], hidden_dim} ||
+        Cin->shape != Hin->shape || W->shape != std::vector<int>{concat_dim, 4 * hidden_dim} || B->total_size != 4 * hidden_dim) {
+        tensor_error("lstm", "Invalid input or weight shape"); return;
+    }
     int batch_size = X->shape[0];
 
     auto XH = std::make_shared<CatroidTensor>(std::vector<int>{batch_size, concat_dim}, 0.0f, g_IsTraining, name + "_xh");
@@ -517,14 +665,18 @@ void exec_layer_gru_cell(const std::string& name, const std::string& input_n, co
     std::string w_name = name + "_w", b_name = name + "_b";
     int concat_dim = in_dim + hidden_dim;
     if (g_Tensors.find(w_name) == g_Tensors.end()) {
-        auto w = std::make_shared<CatroidTensor>(std::vector<int>{concat_dim, 3 * hidden_dim}, 0.0f, true, w_name);
+        auto w = std::make_shared<CatroidTensor>(std::vector<int>{concat_dim, 3 * hidden_dim}, 0.0f, true, w_name, true);
         init_xavier(w->data, concat_dim, 3 * hidden_dim);
         g_Tensors[w_name] = w;
-        g_Tensors[b_name] = std::make_shared<CatroidTensor>(std::vector<int>{1, 3 * hidden_dim}, 0.0f, true, b_name);
+        g_Tensors[b_name] = std::make_shared<CatroidTensor>(std::vector<int>{1, 3 * hidden_dim}, 0.0f, true, b_name, true);
     }
 
     auto X = g_Tensors[input_n]; auto Hin = g_Tensors[h_in_n];
     auto W = g_Tensors[w_name]; auto B = g_Tensors[b_name];
+    if (X->shape.size() != 2 || X->shape[1] != in_dim || Hin->shape != std::vector<int>{X->shape[0], hidden_dim} ||
+        W->shape != std::vector<int>{concat_dim, 3 * hidden_dim} || B->total_size != 3 * hidden_dim) {
+        tensor_error("gru", "Invalid input or weight shape"); return;
+    }
     int batch_size = X->shape[0];
 
     auto XH = std::make_shared<CatroidTensor>(std::vector<int>{batch_size, concat_dim}, 0.0f, g_IsTraining, name + "_xh");
@@ -564,20 +716,24 @@ void exec_layer_gru_cell(const std::string& name, const std::string& input_n, co
 void exec_layer_linear(const std::string& name, const std::string& input_n, const std::string& output_n, int in_f, int out_f) {
     std::string w_name = name + "_w", b_name = name + "_b";
     if (g_Tensors.find(w_name) == g_Tensors.end()) {
-        auto w = std::make_shared<CatroidTensor>(std::vector<int>{in_f, out_f}, 0.0f, true, w_name);
+        auto w = std::make_shared<CatroidTensor>(std::vector<int>{in_f, out_f}, 0.0f, true, w_name, true);
         init_xavier(w->data, in_f, out_f);
         g_Tensors[w_name] = w;
-        g_Tensors[b_name] = std::make_shared<CatroidTensor>(std::vector<int>{1, out_f}, 0.0f, true, b_name);
+        g_Tensors[b_name] = std::make_shared<CatroidTensor>(std::vector<int>{1, out_f}, 0.0f, true, b_name, true);
     }
 
     auto X = g_Tensors[input_n]; auto W = g_Tensors[w_name]; auto B = g_Tensors[b_name];
-    int batch_size = X->shape[0];
-    auto Temp = std::make_shared<CatroidTensor>(std::vector<int>{batch_size, out_f}, 0.0f, true, name + "_tmp_matmul");
+    if (X->shape.size() > 2 || X->shape.back() != in_f ||
+        W->shape != std::vector<int>{in_f, out_f} || B->total_size != out_f) {
+        tensor_error("linear", "Invalid input or weight shape"); return;
+    }
+    int batch_size = X->shape.size() == 1 ? 1 : X->shape[0];
+    auto Temp = std::make_shared<CatroidTensor>(std::vector<int>{batch_size, out_f}, 0.0f, g_IsTraining, name + "_tmp_matmul");
 
-    kernel_matmul_forward(X, W, Temp);
+    if (!kernel_matmul_forward(X, W, Temp)) { tensor_error("linear", "Incompatible shapes"); return; }
     if (g_IsTraining) g_Tape.push_back({"matmul", X, W, Temp});
 
-    auto Res = std::make_shared<CatroidTensor>(std::vector<int>{batch_size, out_f}, 0.0f, true, output_n);
+    auto Res = std::make_shared<CatroidTensor>(std::vector<int>{batch_size, out_f}, 0.0f, g_IsTraining, output_n);
     kernel_add_forward(Temp, B, Res);
     if (g_IsTraining) g_Tape.push_back({"add", Temp, B, Res});
 
@@ -587,15 +743,20 @@ void exec_layer_linear(const std::string& name, const std::string& input_n, cons
 void exec_layer_conv2d(const std::string& name, const std::string& input_n, const std::string& output_n, int in_c, int out_c, int k_size, int stride) {
     std::string w_name = name + "_w", b_name = name + "_b";
     if (g_Tensors.find(w_name) == g_Tensors.end()) {
-        auto w = std::make_shared<CatroidTensor>(std::vector<int>{out_c, in_c, k_size, k_size}, 0.0f, true, w_name);
+        auto w = std::make_shared<CatroidTensor>(std::vector<int>{out_c, in_c, k_size, k_size}, 0.0f, true, w_name, true);
         init_xavier(w->data, in_c * k_size * k_size, out_c);
         g_Tensors[w_name] = w;
-        g_Tensors[b_name] = std::make_shared<CatroidTensor>(std::vector<int>{out_c}, 0.0f, true, b_name);
+        g_Tensors[b_name] = std::make_shared<CatroidTensor>(std::vector<int>{out_c}, 0.0f, true, b_name, true);
     }
 
     auto X = g_Tensors[input_n]; auto W = g_Tensors[w_name]; auto B = g_Tensors[b_name];
     int in_h = X->shape.size() >= 2 ? X->shape[X->shape.size() - 2] : X->shape[0];
     int in_w = X->shape.back();
+    if (X->shape.size() < 2 || X->total_size / in_h / in_w != in_c ||
+        k_size > in_h || k_size > in_w || W->shape != std::vector<int>{out_c, in_c, k_size, k_size} ||
+        B->total_size != out_c) {
+        tensor_error("conv2d", "Invalid input, kernel or weight shape"); return;
+    }
     int out_h = (in_h - k_size) / stride + 1, out_w = (in_w - k_size) / stride + 1;
 
     auto Res = std::make_shared<CatroidTensor>(std::vector<int>{out_c, out_h, out_w}, 0.0f, g_IsTraining, output_n);
@@ -609,7 +770,7 @@ void exec_layer_conv2d(const std::string& name, const std::string& input_n, cons
                         for (int kw = 0; kw < k_size; ++kw) {
                             int x_idx = (ic * in_h + (ih_base + kh)) * in_w + (iw_base + kw);
                             int w_idx = ((oc * in_c + ic) * k_size + kh) * k_size + kw;
-                            sum += X->data[x_idx % X->total_size] * W->data[w_idx];
+                            sum += X->data[x_idx] * W->data[w_idx];
                         }
                     }
                 }
@@ -620,41 +781,228 @@ void exec_layer_conv2d(const std::string& name, const std::string& input_n, cons
     g_Tensors[output_n] = Res;
 }
 
+static bool execute_tensor_op(const std::string& res_n, const std::string& a_n, const std::string& b_n, const std::string& op_type) {
+    auto a = g_Tensors.find(a_n);
+    if (a == g_Tensors.end()) return false;
+    auto A = a->second;
+    bool binary = op_type == "add" || op_type == "sub" || op_type == "mul" || op_type == "matmul" ||
+                  op_type == "mse_loss" || op_type == "cross_entropy" || op_type == "concat";
+    auto b = g_Tensors.find(b_n);
+    auto B = binary && b != g_Tensors.end() ? b->second : nullptr;
+    if (binary && !B) return false;
+    if ((op_type == "mse_loss" || op_type == "cross_entropy") && A->total_size != B->total_size) return false;
+    // Keep PocketTensor's existing repeated-right-hand-side arithmetic, but reject partial repeats.
+    if ((op_type == "add" || op_type == "sub" || op_type == "mul") &&
+        (B->total_size <= 0 || A->total_size % B->total_size != 0)) return false;
+    std::shared_ptr<CatroidTensor> R;
+    bool is_trainable = g_IsTraining && (A->trainable || (B && B->trainable));
+
+    if (op_type == "add") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_add_forward(A, B, R); }
+    else if (op_type == "sub") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_sub_forward(A, B, R); }
+    else if (op_type == "mul") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_mul_forward(A, B, R); }
+    else if (op_type == "matmul") {
+        MatmulPlan plan;
+        if (!plan.initialize(A->shape, B->shape)) return false;
+        R = std::make_shared<CatroidTensor>(plan.output_shape, 0.0f, is_trainable, res_n);
+        if (!kernel_matmul_forward(A, B, R)) return false;
+    }
+    else if (op_type == "relu") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_relu_forward(A, R); }
+    else if (op_type == "sigmoid") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_sigmoid_forward(A, R); }
+    else if (op_type == "tanh") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_tanh_forward(A, R); }
+    else if (op_type == "softmax") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_softmax_forward(A, R); }
+    else if (op_type == "mse_loss") { R = std::make_shared<CatroidTensor>(std::vector<int>{1}, 0.0f, is_trainable, res_n); kernel_mse_loss_forward(A, B, R); }
+    else if (op_type == "sum") { R = std::make_shared<CatroidTensor>(std::vector<int>{1}, 0.0f, is_trainable, res_n); kernel_sum_forward(A, R); }
+    else if (op_type == "concat") {
+        if (A->shape.size() == 2 && B->shape.size() == 2 && A->shape[0] == B->shape[0] && A->shape[1] <= std::numeric_limits<int>::max() - B->shape[1]) {
+            std::vector<int> res_shape = {A->shape[0], A->shape[1] + B->shape[1]};
+            R = std::make_shared<CatroidTensor>(res_shape, 0.0f, is_trainable, res_n);
+            kernel_concat_forward(A, B, R);
+        }
+    }
+    else if (op_type == "cross_entropy") { R = std::make_shared<CatroidTensor>(std::vector<int>{1}, 0.0f, is_trainable, res_n); kernel_cross_entropy_forward(A, B, R); }
+    else if (op_type == "transpose") {
+        if (A->shape.size() == 2) {
+            std::vector<int> res_shape = {A->shape[1], A->shape[0]};
+            R = std::make_shared<CatroidTensor>(res_shape, 0.0f, is_trainable, res_n);
+            kernel_transpose_forward(A, R);
+        }
+    }
+    else if (op_type == "layernorm") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_layernorm_forward(A, R); }
+    else if (op_type == "gelu") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_gelu_forward(A, R); }
+    else if (op_type == "leaky_relu") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_leaky_relu_forward(A, R); }
+    else if (op_type == "sqrt" || op_type == "exp" || op_type == "log" || op_type == "clamp") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_math_ops_forward(A, R, op_type); }
+    else if (op_type == "flatten") { R = std::make_shared<CatroidTensor>(std::vector<int>{1, A->total_size}, 0.0f, is_trainable, res_n); kernel_flatten_forward(A, R); }
+
+    if (!R) return false;
+    g_Tensors[res_n] = R;
+    if (is_trainable) g_Tape.push_back({op_type, A, B, R});
+    return true;
+
+}
+
+static void zero_all_gradients() {
+    std::unordered_set<CatroidTensor*> seen;
+    auto zero = [&seen](const std::shared_ptr<CatroidTensor>& t) {
+        if (t && seen.insert(t.get()).second) t->zero_grad();
+    };
+    for (const auto& entry : g_Tensors) zero(entry.second);
+    for (const auto& node : g_Tape) {
+        zero(node.input_a);
+        zero(node.input_b);
+        zero(node.output);
+    }
+}
+
+static bool backward_from(const std::string& loss_n) {
+    auto loss = g_Tensors.find(loss_n);
+    if (loss == g_Tensors.end()) return false;
+    zero_all_gradients();
+    auto L = loss->second;
+    L->grad.assign(L->total_size, 1.0f);
+    std::unordered_set<CatroidTensor*> reachable{L.get()};
+    for (int i = (int)g_Tape.size() - 1; i >= 0; i--) {
+        auto& node = g_Tape[i];
+        if (!reachable.count(node.output.get()) || node.output->grad.size() != static_cast<size_t>(node.output->total_size)) continue;
+        if (node.input_a && node.input_a->trainable) reachable.insert(node.input_a.get());
+        if (node.input_b && node.input_b->trainable) reachable.insert(node.input_b.get());
+        if (node.op_type == "add") kernel_add_backward(node);
+        else if (node.op_type == "sub") kernel_sub_backward(node);
+        else if (node.op_type == "mul") kernel_mul_backward(node);
+        else if (node.op_type == "matmul") kernel_matmul_backward(node);
+        else if (node.op_type == "relu") kernel_relu_backward(node);
+        else if (node.op_type == "sigmoid") kernel_sigmoid_backward(node);
+        else if (node.op_type == "tanh") kernel_tanh_backward(node);
+        else if (node.op_type == "softmax") kernel_softmax_backward(node);
+        else if (node.op_type == "attention_scale" && node.input_a->trainable) {
+            float scale = 1.0f / std::sqrt(static_cast<float>(node.meta_data[0]));
+            for (int j = 0; j < node.output->total_size; ++j) node.input_a->grad[j] += scale * node.output->grad[j];
+        }
+        else if (node.op_type == "mse_loss") kernel_mse_loss_backward(node);
+        else if (node.op_type == "sum") kernel_sum_backward(node);
+        else if (node.op_type == "reshape") {
+            if (node.input_a->trainable) for(int j=0; j<node.output->total_size; j++) node.input_a->grad[j] += node.output->grad[j];
+        }
+        else if (node.op_type == "concat") kernel_concat_backward(node);
+        else if (node.op_type == "cross_entropy") kernel_cross_entropy_backward(node);
+        else if (node.op_type == "transpose") kernel_transpose_backward(node);
+        else if (node.op_type == "layernorm") kernel_layernorm_backward(node);
+        else if (node.op_type == "slice") kernel_slice_backward(node, node.meta_data[0], node.meta_data[1]);
+        else if (node.op_type == "embedding") kernel_embedding_backward(node);
+        else if (node.op_type == "gelu") kernel_gelu_backward(node);
+        else if (node.op_type == "leaky_relu") kernel_leaky_relu_backward(node);
+        else if (node.op_type == "sqrt" || node.op_type == "exp" || node.op_type == "log" || node.op_type == "clamp") kernel_math_ops_backward(node);
+        else if (node.op_type == "flatten") kernel_flatten_backward(node);
+        else if (node.op_type == "maxpool2d") kernel_maxpool2d_backward(node);
+        else if (node.op_type == "dropout") kernel_dropout_backward(node);
+    }
+    return true;
+}
+
+static void step_sgd(float lr) {
+    for (auto const& [name, t] : g_Tensors) {
+        if (t->parameter) for (int i = 0; i < t->total_size; ++i) t->data[i] -= lr * t->grad[i];
+    }
+    g_Tape.clear();
+}
+
+static bool resolve_reshape(std::vector<int>& shape, int expected) {
+    if (shape.empty()) return false;
+    int inferred = -1, product = 1;
+    for (int i = 0; i < static_cast<int>(shape.size()); ++i) {
+        int dim = shape[i];
+        if (dim == -1 && inferred < 0) inferred = i;
+        else {
+            if (dim <= 0 || product > std::numeric_limits<int>::max() / dim) return false;
+            product *= dim;
+        }
+    }
+    if (inferred >= 0) {
+        if (expected % product != 0) return false;
+        shape[inferred] = expected / product;
+        product = expected;
+    }
+    return product == expected;
+}
+
+static bool flat_index(const std::vector<int>& shape, const std::string& indices, int& result) {
+    std::stringstream ss(indices);
+    std::string item;
+    std::vector<int> coords;
+    if (indices.empty() || indices.back() == ',') return false;
+    while (std::getline(ss, item, ',')) {
+        try {
+            size_t parsed = 0;
+            int coord = std::stoi(item, &parsed);
+            if (item.find_first_not_of(" \t\r\n", parsed) != std::string::npos) return false;
+            coords.push_back(coord);
+        } catch (const std::exception&) { return false; }
+    }
+    if (coords.size() != shape.size()) return false;
+    result = 0;
+    for (size_t i = 0; i < shape.size(); ++i) {
+        if (coords[i] < 0 || coords[i] >= shape[i]) return false;
+        result = result * shape[i] + coords[i];
+    }
+    return true;
+}
+
+#ifndef POCKETENSOR_HOST_TEST
 extern "C" {
 #define JNI_ML(name) Java_org_catrobat_catroid_ml_MLBridge_##name
 
-JNIEXPORT void JNICALL
-JNI_ML(nativeCreateRandomTensor)(JNIEnv *env, jclass, jstring name_j, jintArray shape_j, jboolean trainable) {
+static bool read_shape(JNIEnv* env, jintArray input, std::vector<int>& shape) {
+    if (!input) return false;
+    jsize dim = env->GetArrayLength(input);
+    if (dim <= 0) return false;
+    jint* data = env->GetIntArrayElements(input, nullptr);
+    if (!data) return false;
+    try {
+        shape.assign(data, data + dim);
+    } catch (...) {
+        env->ReleaseIntArrayElements(input, data, JNI_ABORT);
+        throw;
+    }
+    env->ReleaseIntArrayElements(input, data, JNI_ABORT);
+    return true;
+}
+
+static void create_tensor(JNIEnv* env, jstring name_j, jintArray shape_j, jfloat value,
+                          jboolean trainable, int mode, jfloat stddev = 1.0f) {
+    if (!name_j) return;
     const char* name = env->GetStringUTFChars(name_j, nullptr);
-    jint* s_ptr = env->GetIntArrayElements(shape_j, nullptr);
-    int dim = env->GetArrayLength(shape_j);
-    std::vector<int> shape; int total_size = 1;
-    for(int i=0; i<dim; i++) { shape.push_back(s_ptr[i]); total_size *= s_ptr[i]; }
-
-    auto t = std::make_shared<CatroidTensor>(shape, 0.0f, (bool)trainable);
-    std::default_random_engine generator(std::random_device{}());
-    float limit = sqrt(6.0f / total_size);
-    std::uniform_real_distribution<float> distribution(-limit, limit);
-    for(int i=0; i<total_size; i++) t->data[i] = distribution(generator);
-
-    std::lock_guard<std::mutex> lock(g_MnnMutex);
-    g_Tensors[name] = t;
-    env->ReleaseIntArrayElements(shape_j, s_ptr, 0);
+    if (!name) return;
+    try {
+        std::vector<int> shape;
+        int size = 0;
+        if (!read_shape(env, shape_j, shape) || !checked_shape_size(shape, size) ||
+            (mode == 2 && (!std::isfinite(stddev) || stddev < 0.0f))) {
+            tensor_error("create", "Invalid tensor shape or standard deviation");
+        } else {
+            std::lock_guard<std::mutex> lock(g_MnnMutex);
+            auto t = std::make_shared<CatroidTensor>(shape, value, trainable, name, trainable);
+            if (mode == 1) {
+                float limit = std::sqrt(6.0f / size);
+                std::uniform_real_distribution<float> distribution(-limit, limit);
+                for (float& v : t->data) v = distribution(rng);
+            } else if (mode == 2 && stddev > 0.0f) {
+                std::normal_distribution<float> distribution(value, stddev);
+                for (float& v : t->data) v = distribution(rng);
+            }
+            g_Tensors[name] = t;
+            g_AdamStates.erase(name);
+        }
+    } catch (const std::exception& e) { tensor_error("create", e.what()); }
     env->ReleaseStringUTFChars(name_j, name);
 }
 
 JNIEXPORT void JNICALL
-JNI_ML(nativeCreateTensor)(JNIEnv *env, jclass, jstring name_j, jintArray shape_j, jfloat val, jboolean trainable) {
-    const char* name = env->GetStringUTFChars(name_j, nullptr);
-    jint* s_ptr = env->GetIntArrayElements(shape_j, nullptr);
-    int dim_count = env->GetArrayLength(shape_j);
-    std::vector<int> shape;
-    for(int i=0; i<dim_count; i++) shape.push_back((int)s_ptr[i]);
+JNI_ML(nativeCreateRandomTensor)(JNIEnv *env, jclass, jstring name_j, jintArray shape_j, jboolean trainable) {
+    create_tensor(env, name_j, shape_j, 0.0f, trainable, 1);
+}
 
-    std::lock_guard<std::mutex> lock(g_MnnMutex);
-    g_Tensors[name] = std::make_shared<CatroidTensor>(shape, val, (bool)trainable);
-    env->ReleaseIntArrayElements(shape_j, s_ptr, 0);
-    env->ReleaseStringUTFChars(name_j, name);
+JNIEXPORT void JNICALL
+JNI_ML(nativeCreateTensor)(JNIEnv *env, jclass, jstring name_j, jintArray shape_j, jfloat val, jboolean trainable) {
+    create_tensor(env, name_j, shape_j, val, trainable, 0);
 }
 
 JNIEXPORT jfloat JNICALL
@@ -686,22 +1034,24 @@ JNI_ML(nativeArgMax)(JNIEnv *env, jclass, jstring name_j) {
 
 JNIEXPORT void JNICALL
 JNI_ML(nativeReshape)(JNIEnv* env, jclass, jstring name_j, jintArray new_shape_j) {
+    if (!name_j) return;
     const char* name = env->GetStringUTFChars(name_j, nullptr);
+    if (!name) return;
     std::lock_guard<std::mutex> lock(g_MnnMutex);
-    if (g_Tensors.count(name)) {
-        auto t = g_Tensors[name];
-        jint* s_ptr = env->GetIntArrayElements(new_shape_j, nullptr);
-        int dim_count = env->GetArrayLength(new_shape_j);
-        std::vector<int> new_shape; int new_size = 1;
-        for(int i=0; i<dim_count; i++) { new_shape.push_back(s_ptr[i]); new_size *= s_ptr[i]; }
-        if (new_size == t->total_size) {
-            auto R = std::make_shared<CatroidTensor>(new_shape, 0.0f, t->trainable, name);
+    try {
+        auto it = g_Tensors.find(name);
+        std::vector<int> shape;
+        if (it != g_Tensors.end() && read_shape(env, new_shape_j, shape) &&
+            resolve_reshape(shape, it->second->total_size)) {
+            auto t = it->second;
+            auto R = std::make_shared<CatroidTensor>(shape, 0.0f, t->trainable, name, t->parameter);
             R->data = t->data;
             g_Tensors[name] = R;
-            if (g_IsTraining) g_Tape.push_back({"reshape", t, nullptr, R});
+            if (g_IsTraining && t->trainable) g_Tape.push_back({"reshape", t, nullptr, R});
+        } else {
+            tensor_error("reshape", "Invalid shape or different element count");
         }
-        env->ReleaseIntArrayElements(new_shape_j, s_ptr, 0);
-    }
+    } catch (const std::exception& e) { tensor_error("reshape", e.what()); }
     env->ReleaseStringUTFChars(name_j, name);
 }
 
@@ -711,7 +1061,10 @@ JNI_ML(nativeLayerLinear)(JNIEnv *env, jclass, jstring name_j, jstring in_j, jst
     const char* in_n = env->GetStringUTFChars(in_j, nullptr);
     const char* out_n = env->GetStringUTFChars(out_j, nullptr);
     std::lock_guard<std::mutex> lock(g_MnnMutex);
-    if (g_Tensors.count(in_n)) exec_layer_linear(name, in_n, out_n, in_f, out_f);
+    try {
+        if (!(in_f > 0 && out_f > 0)) tensor_error("linear", "Invalid layer dimensions");
+        else if (g_Tensors.count(in_n)) exec_layer_linear(name, in_n, out_n, in_f, out_f);
+    } catch (const std::exception& e) { tensor_error("linear", e.what()); }
     env->ReleaseStringUTFChars(name_j, name);
     env->ReleaseStringUTFChars(in_j, in_n);
     env->ReleaseStringUTFChars(out_j, out_n);
@@ -725,104 +1078,34 @@ JNI_ML(nativeResetEngine)(JNIEnv *, jclass) {
 
 JNIEXPORT void JNICALL
 JNI_ML(nativeOp)(JNIEnv *env, jclass, jstring res_j, jstring a_j, jstring b_j, jstring op_j) {
-    const char* res_n = env->GetStringUTFChars(res_j, nullptr);
-    const char* a_n = env->GetStringUTFChars(a_j, nullptr);
-    const char* b_n = (b_j) ? env->GetStringUTFChars(b_j, nullptr) : nullptr;
-    const char* op_type_c = env->GetStringUTFChars(op_j, nullptr);
-    std::string op_type(op_type_c);
-
-    std::lock_guard<std::mutex> lock(g_MnnMutex);
-    if (!g_Tensors.count(a_n)) {
-        env->ReleaseStringUTFChars(res_j, res_n); env->ReleaseStringUTFChars(a_j, a_n);
-        if (b_j) env->ReleaseStringUTFChars(b_j, b_n); env->ReleaseStringUTFChars(op_j, op_type_c);
-        return;
+    if (!res_j || !a_j || !op_j) return;
+    const char* res = env->GetStringUTFChars(res_j, nullptr);
+    const char* a = env->GetStringUTFChars(a_j, nullptr);
+    const char* b = b_j ? env->GetStringUTFChars(b_j, nullptr) : nullptr;
+    const char* op = env->GetStringUTFChars(op_j, nullptr);
+    if (res && a && op && (!b_j || b)) {
+        std::lock_guard<std::mutex> lock(g_MnnMutex);
+        try {
+            if (!execute_tensor_op(res, a, b ? b : "", op))
+                tensor_error(op, "Invalid operation, missing tensor, or incompatible shapes");
+        } catch (const std::exception& e) { tensor_error(op, e.what()); }
     }
-    auto A = g_Tensors[a_n];
-    auto B = (b_n && g_Tensors.count(b_n)) ? g_Tensors[b_n] : nullptr;
-
-    std::shared_ptr<CatroidTensor> R;
-    bool is_trainable = (op_type == "mse_loss" || op_type == "cross_entropy")
-                        ? false : (g_IsTraining && (A->trainable || (B && B->trainable)));
-
-    if (op_type == "add") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_add_forward(A, B, R); }
-    else if (op_type == "sub") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_sub_forward(A, B, R); }
-    else if (op_type == "mul") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_mul_forward(A, B, R); }
-    else if (op_type == "matmul") { std::vector<int> res_shape = {A->shape[0], B->shape[1]}; R = std::make_shared<CatroidTensor>(res_shape, 0.0f, is_trainable, res_n); kernel_matmul_forward(A, B, R); }
-    else if (op_type == "relu") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_relu_forward(A, R); }
-    else if (op_type == "sigmoid") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_sigmoid_forward(A, R); }
-    else if (op_type == "tanh") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_tanh_forward(A, R); }
-    else if (op_type == "softmax") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_softmax_forward(A, R); }
-    else if (op_type == "mse_loss") { R = std::make_shared<CatroidTensor>(std::vector<int>{1}, 0.0f, is_trainable, res_n); kernel_mse_loss_forward(A, B, R); }
-    else if (op_type == "sum") { R = std::make_shared<CatroidTensor>(std::vector<int>{1}, 0.0f, is_trainable, res_n); kernel_sum_forward(A, R); }
-    else if (op_type == "concat") {
-        if (A->shape[0] == B->shape[0] && A->shape.size() == 2 && B->shape.size() == 2) {
-            std::vector<int> res_shape = {A->shape[0], A->shape[1] + B->shape[1]};
-            R = std::make_shared<CatroidTensor>(res_shape, 0.0f, is_trainable, res_n);
-            kernel_concat_forward(A, B, R);
-        }
-    }
-    else if (op_type == "cross_entropy") { R = std::make_shared<CatroidTensor>(std::vector<int>{1}, 0.0f, is_trainable, res_n); kernel_cross_entropy_forward(A, B, R); }
-    else if (op_type == "transpose") {
-        if (A->shape.size() == 2) {
-            std::vector<int> res_shape = {A->shape[1], A->shape[0]};
-            R = std::make_shared<CatroidTensor>(res_shape, 0.0f, is_trainable, res_n);
-            kernel_transpose_forward(A, R);
-        }
-    }
-    else if (op_type == "layernorm") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_layernorm_forward(A, R); }
-    else if (op_type == "gelu") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_gelu_forward(A, R); }
-    else if (op_type == "leaky_relu") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_leaky_relu_forward(A, R); }
-    else if (op_type == "sqrt" || op_type == "exp" || op_type == "log" || op_type == "clamp") { R = std::make_shared<CatroidTensor>(A->shape, 0.0f, is_trainable, res_n); kernel_math_ops_forward(A, R, op_type); }
-    else if (op_type == "flatten") { R = std::make_shared<CatroidTensor>(std::vector<int>{1, A->total_size}, 0.0f, is_trainable, res_n); kernel_flatten_forward(A, R); }
-
-    if (R) {
-        g_Tensors[res_n] = R;
-        if (g_IsTraining) g_Tape.push_back({op_type, A, B, R});
-    }
-
-    env->ReleaseStringUTFChars(res_j, res_n); env->ReleaseStringUTFChars(a_j, a_n);
-    if (b_j) env->ReleaseStringUTFChars(b_j, b_n); env->ReleaseStringUTFChars(op_j, op_type_c);
+    if (res) env->ReleaseStringUTFChars(res_j, res);
+    if (a) env->ReleaseStringUTFChars(a_j, a);
+    if (b) env->ReleaseStringUTFChars(b_j, b);
+    if (op) env->ReleaseStringUTFChars(op_j, op);
 }
 
 JNIEXPORT void JNICALL
 JNI_ML(nativeBackward)(JNIEnv *env, jclass, jstring loss_j) {
-    const char* loss_n = env->GetStringUTFChars(loss_j, nullptr);
+    if (!loss_j) return;
+    const char* loss = env->GetStringUTFChars(loss_j, nullptr);
+    if (!loss) return;
     std::lock_guard<std::mutex> lock(g_MnnMutex);
-    if (!g_Tensors.count(loss_n)) { env->ReleaseStringUTFChars(loss_j, loss_n); return; }
-
-    for (auto const& [name, t] : g_Tensors) t->zero_grad();
-    auto L = g_Tensors[loss_n];
-    L->grad.assign(L->total_size, 1.0f);
-
-    for (int i = (int)g_Tape.size() - 1; i >= 0; i--) {
-        auto& node = g_Tape[i];
-        if (node.op_type == "add") kernel_add_backward(node);
-        else if (node.op_type == "sub") kernel_sub_backward(node);
-        else if (node.op_type == "mul") kernel_mul_backward(node);
-        else if (node.op_type == "matmul") kernel_matmul_backward(node);
-        else if (node.op_type == "relu") kernel_relu_backward(node);
-        else if (node.op_type == "sigmoid") kernel_sigmoid_backward(node);
-        else if (node.op_type == "tanh") kernel_tanh_backward(node);
-        else if (node.op_type == "softmax") kernel_softmax_backward(node);
-        else if (node.op_type == "mse_loss") kernel_mse_loss_backward(node);
-        else if (node.op_type == "sum") kernel_sum_backward(node);
-        else if (node.op_type == "reshape") {
-            if (node.input_a->trainable) for(int j=0; j<node.output->total_size; j++) node.input_a->grad[j] += node.output->grad[j];
-        }
-        else if (node.op_type == "concat") kernel_concat_backward(node);
-        else if (node.op_type == "cross_entropy") kernel_cross_entropy_backward(node);
-        else if (node.op_type == "transpose") kernel_transpose_backward(node);
-        else if (node.op_type == "layernorm") kernel_layernorm_backward(node);
-        else if (node.op_type == "slice") kernel_slice_backward(node, node.meta_data[0], node.meta_data[1]);
-        else if (node.op_type == "embedding") kernel_embedding_backward(node);
-        else if (node.op_type == "gelu") kernel_gelu_backward(node);
-        else if (node.op_type == "leaky_relu") kernel_leaky_relu_backward(node);
-        else if (node.op_type == "sqrt" || node.op_type == "exp" || node.op_type == "log" || node.op_type == "clamp") kernel_math_ops_backward(node);
-        else if (node.op_type == "flatten") kernel_flatten_backward(node);
-        else if (node.op_type == "maxpool2d") kernel_maxpool2d_backward(node);
-        else if (node.op_type == "dropout") kernel_dropout_backward(node);
-    }
-    env->ReleaseStringUTFChars(loss_j, loss_n);
+    try {
+        if (!backward_from(loss)) tensor_error("backward", "Loss tensor not found");
+    } catch (const std::exception& e) { tensor_error("backward", e.what()); }
+    env->ReleaseStringUTFChars(loss_j, loss);
 }
 
 JNIEXPORT void JNICALL
@@ -903,10 +1186,7 @@ JNI_ML(nativeSetTensorByIndex)(JNIEnv *env, jclass, jstring name_j, jint index, 
 JNIEXPORT void JNICALL
 JNI_ML(nativeStep)(JNIEnv*, jclass, jfloat lr) {
     std::lock_guard<std::mutex> lock(g_MnnMutex);
-    for (auto const& [name, t] : g_Tensors) {
-        if (t->trainable) for (int i=0; i < t->total_size; i++) t->data[i] -= lr * t->grad[i];
-    }
-    g_Tape.clear();
+    step_sgd(lr);
 }
 
 JNIEXPORT jfloatArray JNICALL
@@ -916,7 +1196,7 @@ JNI_ML(nativeGetTensor)(JNIEnv *env, jclass, jstring name_j) {
     if (!g_Tensors.count(name)) { env->ReleaseStringUTFChars(name_j, name); return nullptr; }
     auto t = g_Tensors[name];
     jfloatArray result = env->NewFloatArray(t->total_size);
-    env->SetFloatArrayRegion(result, 0, t->total_size, t->data.data());
+    if (result) env->SetFloatArrayRegion(result, 0, t->total_size, t->data.data());
     env->ReleaseStringUTFChars(name_j, name);
     return result;
 }
@@ -956,25 +1236,23 @@ JNI_ML(nativeGetShape)(JNIEnv *env, jclass, jstring name_j) {
 
 JNIEXPORT jfloat JNICALL
 JNI_ML(nativeGetValueND)(JNIEnv *env, jclass, jstring name_j, jstring indices_j) {
+    if (!name_j || !indices_j) return 0.0f;
     const char* name = env->GetStringUTFChars(name_j, nullptr);
-    const char* idx_str = env->GetStringUTFChars(indices_j, nullptr);
-    std::lock_guard<std::mutex> lock(g_MnnMutex);
-    if (!g_Tensors.count(name)) {
-        env->ReleaseStringUTFChars(name_j, name); env->ReleaseStringUTFChars(indices_j, idx_str);
-        return 0.0f;
+    const char* indices = env->GetStringUTFChars(indices_j, nullptr);
+    float result = 0.0f;
+    if (name && indices) {
+        std::lock_guard<std::mutex> lock(g_MnnMutex);
+        try {
+            auto it = g_Tensors.find(name);
+            int index;
+            if (it != g_Tensors.end() && flat_index(it->second->shape, indices, index))
+                result = it->second->data[index];
+            else tensor_error("getValueND", "Invalid index or tensor");
+        } catch (const std::exception& e) { tensor_error("getValueND", e.what()); }
     }
-    auto t = g_Tensors[name];
-    std::stringstream ss(idx_str); std::string item; std::vector<int> coords;
-    while (std::getline(ss, item, ',')) coords.push_back(std::stoi(item));
-
-    int flat_idx = 0, multiplier = 1;
-    for (int i = (int)t->shape.size() - 1; i >= 0; i--) {
-        if (i < (int)coords.size()) flat_idx += coords[i] * multiplier;
-        multiplier *= t->shape[i];
-    }
-    env->ReleaseStringUTFChars(name_j, name);
-    env->ReleaseStringUTFChars(indices_j, idx_str);
-    return (flat_idx >= 0 && flat_idx < t->total_size) ? t->data[flat_idx] : 0.0f;
+    if (name) env->ReleaseStringUTFChars(name_j, name);
+    if (indices) env->ReleaseStringUTFChars(indices_j, indices);
+    return result;
 }
 
 JNIEXPORT jint JNICALL
@@ -1008,10 +1286,10 @@ JNI_ML(nativeSaveModel)(JNIEnv *env, jclass, jstring path_j) {
     std::lock_guard<std::mutex> lock(g_MnnMutex);
     fs.write(PT_MAGIC, 4);
     int count = 0;
-    for (auto const& [name, t] : g_Tensors) if (t->trainable) count++;
+    for (auto const& [name, t] : g_Tensors) if (t->parameter) count++;
     fs.write((char*)&count, sizeof(int));
     for (auto const& [name, t] : g_Tensors) {
-        if (!t->trainable) continue;
+        if (!t->parameter) continue;
         int name_len = name.size();
         fs.write((char*)&name_len, sizeof(int));
         fs.write(name.c_str(), name_len);
@@ -1026,34 +1304,58 @@ JNI_ML(nativeSaveModel)(JNIEnv *env, jclass, jstring path_j) {
 
 JNIEXPORT jboolean JNICALL
 JNI_ML(nativeLoadModel)(JNIEnv *env, jclass, jstring path_j) {
+    if (!path_j) return JNI_FALSE;
     const char* path = env->GetStringUTFChars(path_j, nullptr);
-    std::ifstream fs(path, std::ios::binary);
-    if (!fs.is_open()) { env->ReleaseStringUTFChars(path_j, path); return JNI_FALSE; }
-    char magic[4]; fs.read(magic, 4);
-    if (std::strncmp(magic, PT_MAGIC, 4) != 0) {
-        fs.close(); env->ReleaseStringUTFChars(path_j, path); return JNI_FALSE;
-    }
-    int tensor_count; fs.read((char*)&tensor_count, sizeof(int));
-    std::lock_guard<std::mutex> lock(g_MnnMutex);
-    for (int i = 0; i < tensor_count; i++) {
-        int name_len; fs.read((char*)&name_len, sizeof(int));
-        std::vector<char> name_buf(name_len); fs.read(name_buf.data(), name_len);
-        std::string name(name_buf.begin(), name_buf.end());
-        int dims_count; fs.read((char*)&dims_count, sizeof(int));
-        std::vector<int> shape(dims_count); fs.read((char*)shape.data(), sizeof(int) * dims_count);
-        int size = 1; for (int d : shape) size *= d;
-        std::vector<float> data(size); fs.read((char*)data.data(), sizeof(float) * size);
-        if (g_Tensors.count(name)) {
-            auto target = g_Tensors[name];
-            target->shape = shape; target->total_size = size; target->data = data; target->grad.assign(size, 0.0f);
-        } else {
-            auto t = std::make_shared<CatroidTensor>(shape, 0.0f, true, name);
-            t->data = data; g_Tensors[name] = t;
+    if (!path) return JNI_FALSE;
+    bool success = false;
+    try {
+        std::ifstream fs(path, std::ios::binary | std::ios::ate);
+        if (fs) {
+            auto end = fs.tellg();
+            fs.seekg(0);
+            char magic[4]{};
+            int count = 0;
+            auto remaining = [&]() -> std::streamoff {
+                auto at = fs.tellg();
+                return at < 0 ? 0 : end - at;
+            };
+            std::map<std::string, std::shared_ptr<CatroidTensor>> loaded;
+            if (fs.read(magic, 4) && std::strncmp(magic, PT_MAGIC, 4) == 0 &&
+                fs.read(reinterpret_cast<char*>(&count), sizeof(count)) && count >= 0 &&
+                count <= remaining() / (3 * sizeof(int) + sizeof(float))) {
+                success = true;
+                for (int i = 0; i < count; ++i) {
+                    int name_len = 0, dims = 0, size = 0;
+                    if (!fs.read(reinterpret_cast<char*>(&name_len), sizeof(name_len)) ||
+                        name_len <= 0 || name_len > remaining()) { success = false; break; }
+                    std::string name(name_len, '\0');
+                    if (!fs.read(name.data(), name_len) || !fs.read(reinterpret_cast<char*>(&dims), sizeof(dims)) ||
+                        dims <= 0 || dims > remaining() / static_cast<std::streamoff>(sizeof(int))) {
+                        success = false; break;
+                    }
+                    std::vector<int> shape(dims);
+                    if (!fs.read(reinterpret_cast<char*>(shape.data()), sizeof(int) * shape.size()) ||
+                        !checked_shape_size(shape, size) ||
+                        size > remaining() / static_cast<std::streamoff>(sizeof(float))) { success = false; break; }
+                    auto t = std::make_shared<CatroidTensor>(shape, 0.0f, true, name, true);
+                    if (!fs.read(reinterpret_cast<char*>(t->data.data()), sizeof(float) * t->data.size())) {
+                        success = false; break;
+                    }
+                    loaded[name] = std::move(t);
+                }
+                if (success) {
+                    std::lock_guard<std::mutex> lock(g_MnnMutex);
+                    for (auto& entry : loaded) {
+                        g_AdamStates.erase(entry.first);
+                        g_Tensors[entry.first] = std::move(entry.second);
+                    }
+                    g_Tape.clear();
+                }
+            }
         }
-    }
-    fs.close();
+    } catch (const std::exception& e) { tensor_error("load", e.what()); success = false; }
     env->ReleaseStringUTFChars(path_j, path);
-    return JNI_TRUE;
+    return success ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
@@ -1068,7 +1370,7 @@ JNI_ML(nativeDropout)(JNIEnv *env, jclass, jstring res_j, jstring input_j, jfloa
         std::vector<float> mask;
         kernel_dropout_forward(A, R, p, mask);
         g_Tensors[res_n] = R;
-        if (g_IsTraining) {
+        if (is_trainable) {
             OpNode node; node.op_type = "dropout"; node.input_a = A; node.output = R;
             node.meta_data.resize(mask.size());
             for (size_t i = 0; i < mask.size(); ++i) node.meta_data[i] = (int)(mask[i] * 10000.0f);
@@ -1085,7 +1387,10 @@ JNI_ML(nativeLayerConv2D)(JNIEnv *env, jclass, jstring layerName_j, jstring inpu
     const char* in_n = env->GetStringUTFChars(input_j, nullptr);
     const char* out_n = env->GetStringUTFChars(output_j, nullptr);
     std::lock_guard<std::mutex> lock(g_MnnMutex);
-    if (g_Tensors.count(in_n)) exec_layer_conv2d(layer_n, in_n, out_n, inC, outC, kSize, stride);
+    try {
+        if (!(inC > 0 && outC > 0 && kSize > 0 && stride > 0)) tensor_error("conv2d", "Invalid layer dimensions");
+        else if (g_Tensors.count(in_n)) exec_layer_conv2d(layer_n, in_n, out_n, inC, outC, kSize, stride);
+    } catch (const std::exception& e) { tensor_error("conv2d", e.what()); }
     env->ReleaseStringUTFChars(layerName_j, layer_n);
     env->ReleaseStringUTFChars(input_j, in_n);
     env->ReleaseStringUTFChars(output_j, out_n);
@@ -1098,19 +1403,25 @@ JNI_ML(nativeLayerEmbedding)(JNIEnv *env, jclass, jstring layerName_j, jstring i
     const char* out_n = env->GetStringUTFChars(output_j, nullptr);
     std::string w_name = std::string(layer_n) + "_weight";
     std::lock_guard<std::mutex> lock(g_MnnMutex);
-    if (g_Tensors.find(w_name) == g_Tensors.end()) {
-        auto w = std::make_shared<CatroidTensor>(std::vector<int>{vocabSize, embDim}, 0.0f, true, w_name);
-        init_xavier(w->data, vocabSize, embDim);
-        g_Tensors[w_name] = w;
-    }
-    if (g_Tensors.count(in_n)) {
-        auto X = g_Tensors[in_n]; auto W = g_Tensors[w_name];
-        int num_tokens = X->total_size;
-        auto Res = std::make_shared<CatroidTensor>(std::vector<int>{num_tokens, embDim}, 0.0f, g_IsTraining, out_n);
-        kernel_embedding_forward(W, X, Res);
-        g_Tensors[out_n] = Res;
-        if (g_IsTraining) g_Tape.push_back({"embedding", W, X, Res});
-    }
+    try {
+        if (vocabSize <= 0 || embDim <= 0) {
+            tensor_error("embedding", "Invalid vocabulary or embedding dimensions");
+        } else {
+            if (g_Tensors.find(w_name) == g_Tensors.end()) {
+                auto w = std::make_shared<CatroidTensor>(std::vector<int>{vocabSize, embDim}, 0.0f, true, w_name, true);
+                init_xavier(w->data, vocabSize, embDim);
+                g_Tensors[w_name] = w;
+            }
+            if (g_Tensors.count(in_n) && g_Tensors[w_name]->shape == std::vector<int>{vocabSize, embDim}) {
+                auto X = g_Tensors[in_n]; auto W = g_Tensors[w_name];
+                int num_tokens = X->total_size;
+                auto Res = std::make_shared<CatroidTensor>(std::vector<int>{num_tokens, embDim}, 0.0f, g_IsTraining, out_n);
+                kernel_embedding_forward(W, X, Res);
+                g_Tensors[out_n] = Res;
+                if (g_IsTraining) g_Tape.push_back({"embedding", W, X, Res});
+            }
+        }
+    } catch (const std::exception& e) { tensor_error("embedding", e.what()); }
     env->ReleaseStringUTFChars(layerName_j, layer_n);
     env->ReleaseStringUTFChars(input_j, in_n);
     env->ReleaseStringUTFChars(output_j, out_n);
@@ -1123,14 +1434,16 @@ JNI_ML(nativeSlice)(JNIEnv *env, jclass, jstring res_j, jstring input_j, jint st
     std::lock_guard<std::mutex> lock(g_MnnMutex);
     if (g_Tensors.count(in_n)) {
         auto A = g_Tensors[in_n];
-        int rows = A->shape.size() > 1 ? A->shape[0] : 1;
-        int out_cols = end_col - start_col;
-        if (out_cols > 0 && start_col >= 0 && end_col <= A->shape.back()) {
+        if (start_col >= 0 && end_col > start_col && end_col <= A->shape.back()) {
+            int out_cols = end_col - start_col;
+            auto shape = A->shape;
+            if (shape.size() == 1) shape.insert(shape.begin(), 1);
+            shape.back() = out_cols;
             bool is_trainable = g_IsTraining && A->trainable;
-            auto R = std::make_shared<CatroidTensor>(std::vector<int>{rows, out_cols}, 0.0f, is_trainable, res_n);
+            auto R = std::make_shared<CatroidTensor>(shape, 0.0f, is_trainable, res_n);
             kernel_slice_forward(A, R, start_col, end_col);
             g_Tensors[res_n] = R;
-            if (g_IsTraining) g_Tape.push_back({"slice", A, nullptr, R, {start_col, end_col}});
+            if (is_trainable) g_Tape.push_back({"slice", A, nullptr, R, {start_col, end_col}});
         }
     }
     env->ReleaseStringUTFChars(res_j, res_n);
@@ -1139,24 +1452,13 @@ JNI_ML(nativeSlice)(JNIEnv *env, jclass, jstring res_j, jstring input_j, jint st
 
 JNIEXPORT void JNICALL
 JNI_ML(nativeCreateNormalTensor)(JNIEnv *env, jclass, jstring name_j, jintArray shape_j, jfloat mean, jfloat stddev, jboolean trainable) {
-    const char* name = env->GetStringUTFChars(name_j, nullptr);
-    jint* s_ptr = env->GetIntArrayElements(shape_j, nullptr);
-    int dim = env->GetArrayLength(shape_j);
-    std::vector<int> shape; int total_size = 1;
-    for(int i = 0; i < dim; i++) { shape.push_back(s_ptr[i]); total_size *= s_ptr[i]; }
-    auto t = std::make_shared<CatroidTensor>(shape, 0.0f, (bool)trainable, name);
-    std::normal_distribution<float> distribution(mean, stddev);
-    for(int i = 0; i < total_size; i++) t->data[i] = distribution(rng);
-    std::lock_guard<std::mutex> lock(g_MnnMutex);
-    g_Tensors[name] = t;
-    env->ReleaseIntArrayElements(shape_j, s_ptr, 0);
-    env->ReleaseStringUTFChars(name_j, name);
+    create_tensor(env, name_j, shape_j, mean, trainable, 2, stddev);
 }
 
 JNIEXPORT void JNICALL
 JNI_ML(nativeZeroGrad)(JNIEnv *, jclass) {
     std::lock_guard<std::mutex> lock(g_MnnMutex);
-    for (auto const& [name, t] : g_Tensors) t->zero_grad();
+    zero_all_gradients();
 }
 
 JNIEXPORT void JNICALL
@@ -1165,7 +1467,10 @@ JNI_ML(nativeLayerAttention)(JNIEnv *env, jclass, jstring layerName_j, jstring i
     const char* in_n = env->GetStringUTFChars(input_j, nullptr);
     const char* out_n = env->GetStringUTFChars(output_j, nullptr);
     std::lock_guard<std::mutex> lock(g_MnnMutex);
-    if (g_Tensors.count(in_n)) exec_layer_attention(layer_n, in_n, out_n, embedDim);
+    try {
+        if (!(embedDim > 0)) tensor_error("attention", "Invalid layer dimensions");
+        else if (g_Tensors.count(in_n)) exec_layer_attention(layer_n, in_n, out_n, embedDim);
+    } catch (const std::exception& e) { tensor_error("attention", e.what()); }
     env->ReleaseStringUTFChars(layerName_j, layer_n);
     env->ReleaseStringUTFChars(input_j, in_n);
     env->ReleaseStringUTFChars(output_j, out_n);
@@ -1176,14 +1481,14 @@ JNI_ML(nativeClipGrad)(JNIEnv *, jclass, jfloat max_norm) {
     std::lock_guard<std::mutex> lock(g_MnnMutex);
     float total_sum = 0.0f;
     for (auto const& [name, t] : g_Tensors) {
-        if (!t->trainable) continue;
+        if (!t->parameter) continue;
         for (float g : t->grad) total_sum += g * g;
     }
     float norm = std::sqrt(total_sum);
     if (norm > max_norm && norm > 1e-6f) {
         float scale = max_norm / norm;
         for (auto const& [name, t] : g_Tensors) {
-            if (!t->trainable) continue;
+            if (!t->parameter) continue;
             for (float &g : t->grad) g *= scale;
         }
     }
@@ -1194,8 +1499,9 @@ JNI_ML(nativeStepAdam)(JNIEnv *, jclass, jfloat lr) {
     std::lock_guard<std::mutex> lock(g_MnnMutex);
     const float beta1 = 0.9f, beta2 = 0.999f, eps = 1e-8f;
     for (auto const& [name, t] : g_Tensors) {
-        if (!t->trainable) continue;
-        if (g_AdamStates.find(name) == g_AdamStates.end()) {
+        if (!t->parameter) continue;
+        if (g_AdamStates.find(name) == g_AdamStates.end() ||
+            g_AdamStates[name].m.size() != t->data.size()) {
             g_AdamStates[name].m.assign(t->total_size, 0.0f);
             g_AdamStates[name].v.assign(t->total_size, 0.0f);
             g_AdamStates[name].t = 0;
@@ -1223,17 +1529,17 @@ JNI_ML(nativeMaxPool2D)(JNIEnv *env, jclass, jstring res_j, jstring input_j, jin
     std::lock_guard<std::mutex> lock(g_MnnMutex);
     if (g_Tensors.count(in_n)) {
         auto A = g_Tensors[in_n];
-        int in_h = A->shape.size() >= 2 ? A->shape[A->shape.size() - 2] : A->shape[0];
+        int in_h = A->shape.size() >= 2 ? A->shape[A->shape.size() - 2] : 1;
         int in_w = A->shape.back();
         int channels = std::max(1, A->total_size / (in_h * in_w));
-        int out_h = (in_h - poolSize) / stride + 1, out_w = (in_w - poolSize) / stride + 1;
-        if (out_h > 0 && out_w > 0) {
+        if (poolSize > 0 && stride > 0 && poolSize <= in_h && poolSize <= in_w) {
+            int out_h = (in_h - poolSize) / stride + 1, out_w = (in_w - poolSize) / stride + 1;
             bool is_trainable = g_IsTraining && A->trainable;
             auto R = std::make_shared<CatroidTensor>(std::vector<int>{channels, out_h, out_w}, 0.0f, is_trainable, res_n);
             std::vector<int> max_indices;
             kernel_maxpool2d_forward(A, R, poolSize, stride, max_indices);
             g_Tensors[res_n] = R;
-            if (g_IsTraining) g_Tape.push_back({"maxpool2d", A, nullptr, R, max_indices});
+            if (is_trainable) g_Tape.push_back({"maxpool2d", A, nullptr, R, max_indices});
         }
     }
     env->ReleaseStringUTFChars(res_j, res_n);
@@ -1245,8 +1551,9 @@ JNI_ML(nativeStepAdamW)(JNIEnv *, jclass, jfloat lr, jfloat weightDecay) {
     std::lock_guard<std::mutex> lock(g_MnnMutex);
     const float beta1 = 0.9f, beta2 = 0.999f, eps = 1e-8f;
     for (auto const& [name, t] : g_Tensors) {
-        if (!t->trainable) continue;
-        if (g_AdamStates.find(name) == g_AdamStates.end()) {
+        if (!t->parameter) continue;
+        if (g_AdamStates.find(name) == g_AdamStates.end() ||
+            g_AdamStates[name].m.size() != t->data.size()) {
             g_AdamStates[name].m.assign(t->total_size, 0.0f);
             g_AdamStates[name].v.assign(t->total_size, 0.0f);
             g_AdamStates[name].t = 0;
@@ -1278,7 +1585,12 @@ JNI_ML(nativeLayerLstmCell)(JNIEnv *env, jclass, jstring layerName_j, jstring in
     const char* cout_n = env->GetStringUTFChars(cOut_j, nullptr);
     std::lock_guard<std::mutex> lock(g_MnnMutex);
     if (g_Tensors.count(in_n) && g_Tensors.count(hin_n) && g_Tensors.count(cin_n)) {
-        exec_layer_lstm_cell(layer_n, in_n, hin_n, cin_n, hout_n, cout_n, inDim, hiddenDim);
+        try {
+            if (inDim <= 0 || hiddenDim <= 0 || hiddenDim > std::numeric_limits<int>::max() / 4 ||
+                inDim > std::numeric_limits<int>::max() - hiddenDim)
+                tensor_error("lstm", "Invalid layer dimensions");
+            else exec_layer_lstm_cell(layer_n, in_n, hin_n, cin_n, hout_n, cout_n, inDim, hiddenDim);
+        } catch (const std::exception& e) { tensor_error("lstm", e.what()); }
     }
     env->ReleaseStringUTFChars(layerName_j, layer_n); env->ReleaseStringUTFChars(input_j, in_n);
     env->ReleaseStringUTFChars(hIn_j, hin_n); env->ReleaseStringUTFChars(cIn_j, cin_n);
@@ -1293,10 +1605,16 @@ JNI_ML(nativeLayerGruCell)(JNIEnv *env, jclass, jstring layerName_j, jstring inp
     const char* hout_n = env->GetStringUTFChars(hOut_j, nullptr);
     std::lock_guard<std::mutex> lock(g_MnnMutex);
     if (g_Tensors.count(in_n) && g_Tensors.count(hin_n)) {
-        exec_layer_gru_cell(layer_n, in_n, hin_n, hout_n, inDim, hiddenDim);
+        try {
+            if (inDim <= 0 || hiddenDim <= 0 || hiddenDim > std::numeric_limits<int>::max() / 3 ||
+                inDim > std::numeric_limits<int>::max() - hiddenDim)
+                tensor_error("gru", "Invalid layer dimensions");
+            else exec_layer_gru_cell(layer_n, in_n, hin_n, hout_n, inDim, hiddenDim);
+        } catch (const std::exception& e) { tensor_error("gru", e.what()); }
     }
     env->ReleaseStringUTFChars(layerName_j, layer_n); env->ReleaseStringUTFChars(input_j, in_n);
     env->ReleaseStringUTFChars(hIn_j, hin_n); env->ReleaseStringUTFChars(hOut_j, hout_n);
 }
 
 } // extern "C"
+#endif // POCKETENSOR_HOST_TEST

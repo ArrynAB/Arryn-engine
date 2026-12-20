@@ -15,22 +15,17 @@ class PtCreateTensorAction() : TemporalAction() {
     override fun update(percent: Float) {
         val name = nameFormula?.interpretString(scope) ?: "t1"
         val shapeRaw = shapeFormula?.interpretString(scope) ?: "1"
+        val shape = shapeRaw.split(",").map { part ->
+            part.trim().toIntOrNull()?.takeIf { it > 0 } ?: run {
+                android.util.Log.w("PocketTensor", "Invalid tensor shape: $shapeRaw")
+                return
+            }
+        }.toIntArray()
+        val isTrainable = (trainableFormula?.interpretFloat(scope) ?: 0.0f) > 0.5f
         if (valueFormula?.interpretString(scope) == "RANDOM") {
-            val isTrainable = (trainableFormula?.interpretFloat(scope) ?: 0.0f) > 0.5f
-
-            val shape = shapeRaw.split(",")
-                .map { it.trim().toInt() }
-                .toIntArray()
-
             MLBridge.nativeCreateRandomTensor(name, shape, isTrainable)
         } else {
             val value = valueFormula?.interpretFloat(scope) ?: 0.0f
-            val isTrainable = (trainableFormula?.interpretFloat(scope) ?: 0.0f) > 0.5f
-
-            val shape = shapeRaw.split(",")
-                .map { it.trim().toInt() }
-                .toIntArray()
-
             MLBridge.nativeCreateTensor(name, shape, value, isTrainable)
         }
     }

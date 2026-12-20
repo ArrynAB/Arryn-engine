@@ -15,7 +15,12 @@ class PtReshapeAction : TemporalAction() {
         val shapeStr = shapeFormula?.interpretString(scope) ?: ""
 
         val shapeIntArray = shapeStr.split(",")
-            .mapNotNull { it.trim().toIntOrNull() }
+            .map { part ->
+                part.trim().toIntOrNull()?.takeIf { it > 0 || it == -1 } ?: run {
+                    android.util.Log.w("PocketTensor", "Invalid tensor shape: $shapeStr")
+                    return
+                }
+            }
             .toIntArray()
 
         if (name.isNotEmpty() && shapeIntArray.isNotEmpty()) {
