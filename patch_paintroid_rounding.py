@@ -145,6 +145,11 @@ edit(layout,
                         android:layout_height="wrap_content"
                         android:text="@string/shape_tool_rounded_corners" />
 
+                    <TextView
+                        android:id="@+id/pocketpaint_corner_radius_label"
+                        style="@style/PocketPaintToolSubtitle"
+                        android:text="@string/shape_tool_corner_radius" />
+
                     <SeekBar
                         android:id="@+id/pocketpaint_corner_radius_seek_bar"
                         android:layout_width="match_parent"
@@ -183,10 +188,12 @@ edit(base + "ui/tools/DefaultShapeToolOptionsView.kt",
         fillButton''',
 '''        starButton.setOnClickListener { onShapeClicked(DrawableShape.STAR) }
         cornerRoundingCheckBox.setOnCheckedChangeListener { _, checked ->
+            cornerRadiusSeekBar.visibility = if (checked) View.VISIBLE else View.GONE
             callback?.setCornerRounding(checked, cornerRadiusSeekBar.progress)
         }
         cornerRadiusSeekBar.max = 50
         cornerRadiusSeekBar.progress = 20
+        cornerRadiusSeekBar.visibility = View.GONE
         cornerRadiusSeekBar.setOnSeekBarChangeListener(object : OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 callback?.setCornerRounding(cornerRoundingCheckBox.isChecked, progress)
@@ -208,6 +215,7 @@ edit(base + "ui/tools/DefaultShapeToolOptionsView.kt",
         if (cornerRoundingCheckBox.isChecked != enabled) {
             cornerRoundingCheckBox.isChecked = enabled
         }
+        cornerRadiusSeekBar.visibility = if (enabled) View.VISIBLE else View.GONE
     }
 
     override fun setCornerRadius(radiusPercent: Int) {
@@ -225,6 +233,7 @@ edit(base + "ui/tools/DefaultShapeToolOptionsView.kt",
 edit("Paintroid/src/main/res/values/string.xml",
 '''    <string name="shape_tool_dialog_rect_title">Rectangle</string>''',
 '''    <string name="shape_tool_rounded_corners">Rounded corners</string>
+    <string name="shape_tool_corner_radius">Corner radius (%)</string>
     <string name="shape_tool_dialog_rect_title">Rectangle</string>''')
 
 edit(base + "command/serialization/CommandSerializer.kt",
