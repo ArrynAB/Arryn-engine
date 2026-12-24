@@ -71,6 +71,27 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Checkout pinned Paintroid source
+        uses: actions/checkout@v4
+        with:
+          repository: Catrobat/Paintroid
+          ref: 3bd38900dd008f90f8ec6d5e6515a238bf7b5128
+          path: external/Paintroid
+
+      - name: Apply Arryn Pocket Paint theme
+        run: python3 patch_paintroid_theme.py external/Paintroid
+
+      - name: Build Paintroid and Color Picker AARs
+        run: |
+          chmod +x external/Paintroid/gradlew
+          external/Paintroid/gradlew -p external/Paintroid publishToMavenLocal -Psnapshot --stacktrace
+          test -s external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar
+          test -s external/Paintroid/colorpicker/build/outputs/aar/colorpicker-debug.aar
+          cp external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar catroid/src/main/libs/Paintroid-release.aar
+          cp external/Paintroid/colorpicker/build/outputs/aar/colorpicker-debug.aar catroid/src/main/libs/colorpicker-release.aar
+          unzip -t catroid/src/main/libs/Paintroid-release.aar
+          unzip -t catroid/src/main/libs/colorpicker-release.aar
+
       - name: Setup project (applicationId, App Name, Firebase)
         env:
           NEW_PKG: ${{ github.event.inputs.package_name }}
