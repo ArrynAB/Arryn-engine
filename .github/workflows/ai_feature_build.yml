@@ -81,6 +81,9 @@ jobs:
       - name: Apply Arryn Pocket Paint theme
         run: python3 patch_paintroid_theme.py external/Paintroid
 
+      - name: Apply Arryn rounded-square feature
+        run: python3 patch_paintroid_rounding.py external/Paintroid
+
       - name: Build Paintroid and Color Picker AARs
         run: |
           chmod +x external/Paintroid/gradlew
