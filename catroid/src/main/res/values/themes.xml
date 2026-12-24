@@ -82,10 +82,27 @@
         <item name="android:textColor">@color/accent</item>
     </style>
 
-    <style name="Theme.PaintroidFix" parent="Theme.MaterialComponents.DayNight.DarkActionBar">
+    <!-- Pocket Paint: keep its workspace light, with clearly visible Arryn-red controls. -->
+    <style name="Theme.PaintroidFix" parent="Theme.MaterialComponents.Light.DarkActionBar">
         <item name="colorPrimary">@color/toolbar_background</item>
-        <item name="colorPrimaryVariant">@color/app_background_dark</item>
-        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorPrimaryVariant">#852034</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+
+        <item name="colorSecondary">#D96B6B</item>
+        <item name="colorOnSecondary">@android:color/white</item>
+        <item name="colorAccent">#D96B6B</item>
+
+        <item name="colorSurface">@android:color/white</item>
+        <item name="colorOnSurface">#29262B</item>
+        <item name="android:colorBackground">@android:color/white</item>
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:textColorPrimary">#29262B</item>
+        <item name="android:textColorSecondary">#6B6265</item>
+
+        <item name="colorControlNormal">#A83232</item>
+        <item name="colorControlActivated">#D96B6B</item>
+        <item name="colorControlHighlight">#33D96B6B</item>
+        <item name="android:colorButtonNormal">#F3DADA</item>
     </style>
 
     <style name="InspectorHeader" parent="TextAppearance.MaterialComponents.Headline6">
