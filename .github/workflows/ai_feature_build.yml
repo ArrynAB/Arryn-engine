@@ -84,7 +84,9 @@ jobs:
       - name: Build Paintroid and Color Picker AARs
         run: |
           chmod +x external/Paintroid/gradlew
-          external/Paintroid/gradlew -p external/Paintroid publishToMavenLocal -Psnapshot --stacktrace
+          # Explicitly assemble both Android library debug variants before publishing.
+          # publishToMavenLocal may be UP-TO-DATE without creating fresh AAR outputs.
+          external/Paintroid/gradlew -p external/Paintroid :colorpicker:assembleDebug :Paintroid:assembleDebug publishToMavenLocal -Psnapshot --stacktrace
           test -s external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar
           test -s external/Paintroid/colorpicker/build/outputs/aar/colorpicker-debug.aar
           cp external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar catroid/src/main/libs/Paintroid-release.aar
