@@ -652,8 +652,7 @@ class BrickAdapter(private val sprite: Sprite) :
                 clearConnectedItems()
             }
         }
-        for (item in items) {
-            val brickPosition = items.indexOf(item)
+        for (brickPosition in items.indices) {
             viewStateManager.setEnabled(
                 selectableForCopy(brickPosition, scriptSelected),
                 brickPosition
