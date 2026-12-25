@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add the first interactive linear-gradient tool to the pinned Paintroid source."""
+"""Add a configurable linear/radial gradient tool to the pinned Paintroid source."""
 from pathlib import Path
 import sys
 
@@ -169,13 +169,13 @@ import android.widget.SeekBar
 import org.catrobat.paintroid.R
 import org.catrobat.paintroid.tools.options.GradientToolOptionsView
 
-class DefaultGradientToolOptionsView(layout: ViewGroup) : GradientToolOptionsView {
+class DefaultGradientToolOptionsView(layout: ViewGroup, initialColor: Int) : GradientToolOptionsView {
     private val startButton: Button
     private val endButton: Button
     private val modeGroup: RadioGroup
     private val opacity: SeekBar
     private var callback: GradientToolOptionsView.Callback? = null
-    private var startColor = Color.BLACK
+    private var startColor = initialColor
     private var endColor = Color.WHITE
     private var radial = false
     private val palette = intArrayOf(Color.BLACK, Color.WHITE, Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN, Color.BLUE, Color.MAGENTA)
@@ -287,7 +287,7 @@ import org.catrobat.paintroid.ui.tools.DefaultGradientToolOptionsView""")
 edit(factory,
 """            ToolType.FILL -> FillTool(""",
 """            ToolType.GRADIENT -> GradientTool(
-                DefaultGradientToolOptionsView(toolLayout),
+                DefaultGradientToolOptionsView(toolLayout, toolPaint.color),
                 contextCallback,
                 toolOptionsViewController,
                 toolPaint,
@@ -346,4 +346,4 @@ drawable.write_text("""<vector xmlns:android="http://schemas.android.com/apk/res
 </vector>
 """, encoding="utf-8")
 
-print("Arryn interactive linear GradientTool patch applied.")
+print("Arryn configurable GradientTool patch applied.")
