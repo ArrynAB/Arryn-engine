@@ -107,7 +107,12 @@ class GradientTool(
                 .toFloat().coerceAtLeast(1f)
             RadialGradient(start.x, start.y, radius, startColor, endColor, Shader.TileMode.CLAMP)
         } else {
-            LinearGradient(start.x, start.y, end.x, end.y, startColor, endColor, Shader.TileMode.CLAMP)
+            val dx = end.x - start.x
+            val dy = end.y - start.y
+            val isZeroLength = hypot(dx.toDouble(), dy.toDouble()) < 1.0
+            val safeEndX = if (isZeroLength) start.x + 1f else end.x
+            val safeEndY = if (isZeroLength) start.y else end.y
+            LinearGradient(start.x, start.y, safeEndX, safeEndY, startColor, endColor, Shader.TileMode.CLAMP)
         }
     }
 
