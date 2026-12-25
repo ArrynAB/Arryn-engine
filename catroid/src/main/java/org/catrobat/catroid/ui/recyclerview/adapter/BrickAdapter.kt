@@ -298,10 +298,11 @@ class BrickAdapter(private val sprite: Sprite) :
         }
 
         if (materializedBricks.contains(item)) {
+            val density = parent.context.resources.displayMetrics.density
             itemView.foreground = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                setStroke((2.5f * parent.context.resources.displayMetrics.density).toInt(), Color.parseColor("#A8DFF4"))
-                cornerRadius = 8f * parent.context.resources.displayMetrics.density
+                setStroke((2.5f * density).toInt(), 0xFFA8DFF4.toInt())
+                cornerRadius = 8f * density
             }
         } else if (holder.lastAppliedSeverity == null) {
             itemView.foreground = null
