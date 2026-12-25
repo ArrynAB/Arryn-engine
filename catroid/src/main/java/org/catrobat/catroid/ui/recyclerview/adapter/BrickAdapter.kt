@@ -753,13 +753,6 @@ class BrickAdapter(private val sprite: Sprite) :
         return useIndentationCached!!
     }
 
-    private fun cacheBrickProperties() {
-        brickDepthCache.clear()
-        for (item in items) {
-            brickDepthCache[item.hashCode()] = calculateBrickDepth(item)
-        }
-    }
-
     private fun getBrickDepthCached(brick: Brick): Int {
         return brickDepthCache[brick.hashCode()] ?: calculateBrickDepth(brick)
     }
