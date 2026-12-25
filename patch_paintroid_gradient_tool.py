@@ -30,8 +30,6 @@ import org.catrobat.paintroid.tools.ToolPaint
 import org.catrobat.paintroid.tools.ToolType
 import org.catrobat.paintroid.tools.Workspace
 import org.catrobat.paintroid.tools.options.ToolOptionsViewController
-import org.catrobat.paintroid.ui.tools.DefaultGradientToolOptionsView
-import org.catrobat.paintroid.tools.options.GradientToolOptionsView
 import org.catrobat.paintroid.tools.options.GradientToolOptionsView
 import kotlin.math.hypot
 
@@ -282,6 +280,10 @@ edit(tool_type,
         R.string.button_fill,""")
 
 factory = base / "tools/implementation/DefaultToolFactory.kt"
+edit(factory,
+"""import org.catrobat.paintroid.ui.tools.DefaultSmudgeToolOptionsView""",
+"""import org.catrobat.paintroid.ui.tools.DefaultSmudgeToolOptionsView
+import org.catrobat.paintroid.ui.tools.DefaultGradientToolOptionsView""")
 edit(factory,
 """            ToolType.FILL -> FillTool(""",
 """            ToolType.GRADIENT -> GradientTool(
