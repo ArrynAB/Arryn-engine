@@ -261,4 +261,40 @@ replace(tool,
         endPoint = null
         selectingAreaThisGesture = false
         workspace.invalidate()""")
+
+# Version 4 is the first image format that stores optional gradient clip bounds.
+# Keep version-3 gradients readable: they contain only the original eight fields.
+version_serializer = base / "command/serialization/VersionSerializer.kt"
+replace(version_serializer,
+    "        private const val V3 = 3\\n",
+    "        private const val V3 = 3\\n        private const val V4 = 4\\n")
+replace(version_serializer,
+    """            V3 -> serializer.readV3(serializer, kryo, input, type)
+            // Enable when CURRENT_IMAGE_VERSION reached 4
+            // CommandSerializationUtilities.CURRENT_IMAGE_VERSION -> serializer.readCurrentVersion(kryo, input, type)""",
+    """            V3 -> serializer.readV3(serializer, kryo, input, type)
+            V4 -> serializer.readCurrentVersion(kryo, input, type)""")
+
+serializer = base / "command/serialization/GradientCommandSerializer.kt"
+marker = """    override fun readCurrentVersion(
+"""
+legacy = """    override fun readV3(
+        serializer: VersionSerializer<GradientCommand>,
+        kryo: Kryo,
+        input: Input,
+        type: Class<out GradientCommand>
+    ): GradientCommand = GradientCommand(
+        input.readFloat(),
+        input.readFloat(),
+        input.readFloat(),
+        input.readFloat(),
+        input.readInt(),
+        input.readInt(),
+        input.readInt(),
+        input.readBoolean()
+    )
+
+"""
+replace(serializer, marker, legacy + marker)
+
 print("Arryn gradient area-selection mode patch applied.")
