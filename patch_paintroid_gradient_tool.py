@@ -279,7 +279,7 @@ edit(tool_type,
         EnumSet.of(StateChange.ALL),
         R.id.pocketpaint_tools_gradient,
         INVALID_RESOURCE_ID,
-        false
+        true
     ),
     FILL(
         R.string.button_fill,""")
