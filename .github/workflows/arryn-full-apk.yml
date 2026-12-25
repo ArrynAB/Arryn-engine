@@ -5,6 +5,7 @@ on:
     branches:
       - arryn-pocketpaint-source-integration
     paths:
+      - 'patch_paintroid_*.py'
       - '.github/workflows/arryn-full-apk.yml'
 
 permissions:
@@ -60,6 +61,7 @@ jobs:
           python3 patch_paintroid_rounding.py external/Paintroid
           python3 patch_paintroid_gradient.py external/Paintroid
           python3 patch_paintroid_gradient_tool.py external/Paintroid
+          python3 patch_paintroid_gradient_selection.py external/Paintroid
 
       - name: Build Paintroid and Color Picker AARs
         run: |
@@ -83,8 +85,8 @@ jobs:
               source = f.read()
           source = source.replace('applicationId "org.DanVexTeam.NewCatroid"', f'applicationId "{pkg}"')
           escaped = name.replace('\\\\', '\\\\\\\\').replace('"', '\\\"').replace('$', '\\$')
-          source = re.sub(r'(resValue\\s+"string",\\s+"app_name",\\s+)"[^"]*"', lambda m: f'{m.group(1)}"{escaped}"', source)
-          source = re.sub(r'(appName\\s*[:=]\\s*)"[^"]*"', lambda m: f'{m.group(1)}"{escaped}"', source)
+          source = re.sub(r'(resValue\s+"string",\s+"app_name",\s+)"[^"]*"', lambda m: f'{m.group(1)}"{escaped}"', source)
+          source = re.sub(r'(appName\s*[:=]\s*)"[^"]*"', lambda m: f'{m.group(1)}"{escaped}"', source)
           with open(path, "w", encoding="utf-8") as f:
               f.write(source)
           for p in glob.glob("**/google-services*.json", recursive=True):
