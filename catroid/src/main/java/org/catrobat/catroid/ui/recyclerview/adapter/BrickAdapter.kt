@@ -925,7 +925,7 @@ class BrickAdapter(private val sprite: Sprite) :
         }
         updateItemsFromCurrentScripts()
 
-        if (itemToMove != null && org.catrobat.catroid.ai.KoveManager.isKoveEnabledAndReady(org.catrobat.catroid.CatroidApplication.getAppContext())) {
+        if (itemToMove != null) {
             itemToMove.script?.let { targetScript ->
                 val posInScript = targetScript.brickList.indexOf(itemToMove)
                 KoveAutocompleteController.getInstance().triggerAutocomplete(
