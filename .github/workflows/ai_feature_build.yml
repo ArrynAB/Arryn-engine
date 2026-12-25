@@ -87,6 +87,9 @@ jobs:
       - name: Apply Arryn gradient command foundation
         run: python3 patch_paintroid_gradient.py external/Paintroid
 
+      - name: Apply Arryn interactive gradient tool
+        run: python3 patch_paintroid_gradient_tool.py external/Paintroid
+
       - name: Build Paintroid and Color Picker AARs
         run: |
           chmod +x external/Paintroid/gradlew
