@@ -262,23 +262,22 @@ replace(tool,
         selectingAreaThisGesture = false
         workspace.invalidate()""")
 
-# Version 4 is the first image format that stores optional gradient clip bounds.
-# Keep version-3 gradients readable: they contain only the original eight fields.
+# Version 4 adds clip bounds while retaining support for old version-3 gradients.
 version_serializer = base / "command/serialization/VersionSerializer.kt"
-replace(version_serializer,
-    "        private const val V3 = 3\\n",
-    "        private const val V3 = 3\\n        private const val V4 = 4\\n")
-replace(version_serializer,
-    """            V3 -> serializer.readV3(serializer, kryo, input, type)
-            // Enable when CURRENT_IMAGE_VERSION reached 4
-            // CommandSerializationUtilities.CURRENT_IMAGE_VERSION -> serializer.readCurrentVersion(kryo, input, type)""",
-    """            V3 -> serializer.readV3(serializer, kryo, input, type)
-            V4 -> serializer.readCurrentVersion(kryo, input, type)""")
+source = version_serializer.read_text(encoding="utf-8")
+if "private const val V4 = 4" not in source:
+    source = source.replace("private const val V3 = 3", "private const val V3 = 3\\n        private const val V4 = 4", 1)
+source = source.replace(
+    "V3 -> serializer.readV3(serializer, kryo, input, type)\\n            // Enable when CURRENT_IMAGE_VERSION reached 4\\n            // CommandSerializationUtilities.CURRENT_IMAGE_VERSION -> serializer.readCurrentVersion(kryo, input, type)",
+    "V3 -> serializer.readV3(serializer, kryo, input, type)\\n            V4 -> serializer.readCurrentVersion(kryo, input, type)"
+)
+version_serializer.write_text(source, encoding="utf-8")
 
 serializer = base / "command/serialization/GradientCommandSerializer.kt"
-marker = """    override fun readCurrentVersion(
-"""
-legacy = """    override fun readV3(
+source = serializer.read_text(encoding="utf-8")
+marker = "    override fun readCurrentVersion("
+if "override fun readV3(" not in source:
+    legacy = """    override fun readV3(
         serializer: VersionSerializer<GradientCommand>,
         kryo: Kryo,
         input: Input,
@@ -295,6 +294,9 @@ legacy = """    override fun readV3(
     )
 
 """
-replace(serializer, marker, legacy + marker)
+    if source.count(marker) != 1:
+        raise SystemExit("GradientCommandSerializer: readCurrentVersion marker missing")
+    source = source.replace(marker, legacy + marker, 1)
+serializer.write_text(source, encoding="utf-8")
 
 print("Arryn gradient area-selection mode patch applied.")
