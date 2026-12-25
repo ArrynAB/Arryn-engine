@@ -31,7 +31,7 @@ import org.catrobat.paintroid.tools.Workspace
 import org.catrobat.paintroid.tools.options.ToolOptionsViewController
 import kotlin.math.hypot
 
-/** Interactive, replayable linear gradient tool. */
+/** Interactive, replayable linear-gradient tool. */
 class GradientTool(
     contextCallback: ContextCallback,
     toolOptionsViewController: ToolOptionsViewController,
@@ -74,6 +74,7 @@ class GradientTool(
     override fun handleUp(coordinate: PointF?): Boolean {
         val start = startPoint ?: return false
         val end = coordinate ?: endPoint ?: return false
+        endPoint = PointF(end.x, end.y)
         if (workspace.contains(end) &&
             hypot((end.x - start.x).toDouble(), (end.y - start.y).toDouble()) >= 1.0
         ) {
@@ -113,13 +114,9 @@ class GradientTool(
         workspace.invalidate()
     }
 
-    override fun handleUpAnimations(coordinate: PointF?) {
-        super.handleUp(coordinate)
-    }
+    override fun handleUpAnimations(coordinate: PointF?) = Unit
 
-    override fun handleDownAnimations(coordinate: PointF?) {
-        super.handleDown(coordinate)
-    }
+    override fun handleDownAnimations(coordinate: PointF?) = Unit
 }
 """
 tool_path = base / "tools/implementation/GradientTool.kt"
