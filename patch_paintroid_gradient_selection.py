@@ -266,10 +266,10 @@ replace(tool,
 version_serializer = base / "command/serialization/VersionSerializer.kt"
 source = version_serializer.read_text(encoding="utf-8")
 if "private const val V4 = 4" not in source:
-    source = source.replace("private const val V3 = 3", "private const val V3 = 3\\n        private const val V4 = 4", 1)
+    source = source.replace("private const val V3 = 3", "private const val V3 = 3\n        private const val V4 = 4", 1)
 source = source.replace(
-    "V3 -> serializer.readV3(serializer, kryo, input, type)\\n            // Enable when CURRENT_IMAGE_VERSION reached 4\\n            // CommandSerializationUtilities.CURRENT_IMAGE_VERSION -> serializer.readCurrentVersion(kryo, input, type)",
-    "V3 -> serializer.readV3(serializer, kryo, input, type)\\n            V4 -> serializer.readCurrentVersion(kryo, input, type)"
+    "V3 -> serializer.readV3(serializer, kryo, input, type)\n            // Enable when CURRENT_IMAGE_VERSION reached 4\n            // CommandSerializationUtilities.CURRENT_IMAGE_VERSION -> serializer.readCurrentVersion(kryo, input, type)",
+    "V3 -> serializer.readV3(serializer, kryo, input, type)\n            V4 -> serializer.readCurrentVersion(kryo, input, type)"
 )
 version_serializer.write_text(source, encoding="utf-8")
 
