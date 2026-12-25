@@ -1,0 +1,121 @@
+name: Arryn Pocket Paint APK
+
+on:
+  push:
+    branches:
+      - arryn-pocketpaint-source-integration
+    paths:
+      - '.github/workflows/arryn-full-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Arryn Pocket Paint (danvex / arm64-v8a)
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC -Dorg.gradle.workers.max=4 -Dorg.gradle.parallel=true -Dorg.gradle.caching=true"
+      FLAVOR: danvex
+      ABI: arm64-v8a
+      NEW_PKG: com.arryn.engine
+      NEW_APP_NAME: Arryn Pocket Paint
+    steps:
+      - name: Checkout Arryn Engine
+        uses: actions/checkout@v4
+        with:
+          ref: arryn-pocketpaint-source-integration
+          fetch-depth: 1
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      - name: Cache C++ Native Build
+        uses: actions/cache@v4
+        with:
+          path: |
+            catroid/.cxx
+            vncclient/.cxx
+          key: cxx-cache-${{ env.ABI }}-${{ github.sha }}
+          restore-keys: |
+            cxx-cache-${{ env.ABI }}-
+            cxx-cache-
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Checkout pinned Paintroid source
+        uses: actions/checkout@v4
+        with:
+          repository: Catrobat/Paintroid
+          ref: 3bd38900dd008f90f8ec6d5e6515a238bf7b5128
+          path: external/Paintroid
+
+      - name: Apply Arryn Paintroid patches
+        run: |
+          python3 patch_paintroid_theme.py external/Paintroid
+          python3 patch_paintroid_rounding.py external/Paintroid
+          python3 patch_paintroid_gradient.py external/Paintroid
+          python3 patch_paintroid_gradient_tool.py external/Paintroid
+
+      - name: Build Paintroid and Color Picker AARs
+        run: |
+          chmod +x external/Paintroid/gradlew
+          external/Paintroid/gradlew -p external/Paintroid :colorpicker:assembleDebug :Paintroid:assembleDebug publishToMavenLocal -Psnapshot --stacktrace
+          test -s external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar
+          test -s external/Paintroid/colorpicker/build/outputs/aar/colorpicker-debug.aar
+          cp external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar catroid/src/main/libs/Paintroid-release.aar
+          cp external/Paintroid/colorpicker/build/outputs/aar/colorpicker-debug.aar catroid/src/main/libs/colorpicker-release.aar
+          unzip -t catroid/src/main/libs/Paintroid-release.aar
+          unzip -t catroid/src/main/libs/colorpicker-release.aar
+
+      - name: Configure Arryn app identity
+        run: |
+          python3 - <<'PY'
+          import glob, re, xml.sax.saxutils as saxutils
+          pkg = "com.arryn.engine"
+          name = "Arryn Pocket Paint"
+          path = "catroid/build.gradle"
+          with open(path, encoding="utf-8") as f:
+              source = f.read()
+          source = source.replace('applicationId "org.DanVexTeam.NewCatroid"', f'applicationId "{pkg}"')
+          escaped = name.replace('\\\\', '\\\\\\\\').replace('"', '\\\"').replace('$', '\\$')
+          source = re.sub(r'(resValue\\s+"string",\\s+"app_name",\\s+)"[^"]*"', lambda m: f'{m.group(1)}"{escaped}"', source)
+          source = re.sub(r'(appName\\s*[:=]\\s*)"[^"]*"', lambda m: f'{m.group(1)}"{escaped}"', source)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(source)
+          for p in glob.glob("**/google-services*.json", recursive=True):
+              with open(p, encoding="utf-8") as f:
+                  data = f.read()
+              with open(p, "w", encoding="utf-8") as f:
+                  f.write(data.replace('"org.DanVexTeam.NewCatroid"', f'"{pkg}"'))
+          xml_name = saxutils.escape(name)
+          for p in glob.glob("catroid/src/**/strings.xml", recursive=True):
+              with open(p, encoding="utf-8") as f:
+                  data = f.read()
+              updated = re.sub(r'(<string name="app_name">)[^<]*(</string>)', lambda m: f'{m.group(1)}{xml_name}{m.group(2)}', data)
+              if updated != data:
+                  with open(p, "w", encoding="utf-8") as f:
+                      f.write(updated)
+          print(f"Configured {name} ({pkg})")
+          PY
+
+      - name: Build Debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDanvexDebug -PtargetAbi=arm64-v8a -x lint -x test --stacktrace
+
+      - name: Verify APK output
+        run: |
+          ls -lh catroid/build/outputs/apk/danvex/debug/
+          test -n "$(find catroid/build/outputs/apk/danvex/debug -maxdepth 1 -name '*.apk' -print -quit)"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arryn-Pocket-Paint-arm64-v8a
+          path: catroid/build/outputs/apk/danvex/debug/*.apk
+          retention-days: 3
