@@ -259,6 +259,19 @@ edit("Paintroid/src/main/res/values/string.xml",
     <string name="shape_tool_corner_radius">Corner radius (%)</string>
     <string name="shape_tool_dialog_rect_title">Rectangle</string>''')
 
+edit(base + "tools/implementation/ShapeTool.kt",
+'''            val command = commandFactory.createGeometricFillCommand(
+                shapeDrawable,''',
+'''            val commandDrawable = drawableFactory.createDrawable(baseShape)
+            (commandDrawable as? org.catrobat.paintroid.tools.drawable.RectangleDrawable)
+                ?.cornerRadiusPercent = if (cornerRoundingEnabled && baseShape == DrawableShape.RECTANGLE) {
+                    cornerRadiusPercent.toFloat()
+                } else {
+                    0f
+                }
+            val command = commandFactory.createGeometricFillCommand(
+                commandDrawable,''')
+
 edit(base + "command/serialization/CommandSerializer.kt",
 '''        const val CURRENT_IMAGE_VERSION = 2''',
 '''        const val CURRENT_IMAGE_VERSION = 3''')
