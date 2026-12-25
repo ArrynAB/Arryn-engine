@@ -1,0 +1,61 @@
+name: Paintroid AAR validation
+
+on:
+  push:
+    branches:
+      - arryn-pocketpaint-source-integration
+    paths:
+      - 'patch_paintroid_*.py'
+      - '.github/workflows/paintroid-aar-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paintroid-aar:
+    name: Patch and compile Paintroid AAR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Arryn Engine
+        uses: actions/checkout@v4
+        with:
+          ref: arryn-pocketpaint-source-integration
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      - name: Checkout pinned Paintroid source
+        uses: actions/checkout@v4
+        with:
+          repository: Catrobat/Paintroid
+          ref: 3bd38900dd008f90f8ec6d5e6515a238bf7b5128
+          path: external/Paintroid
+
+      - name: Apply Arryn Paintroid patches
+        run: |
+          python3 patch_paintroid_theme.py external/Paintroid
+          python3 patch_paintroid_rounding.py external/Paintroid
+          python3 patch_paintroid_gradient.py external/Paintroid
+          python3 patch_paintroid_gradient_tool.py external/Paintroid
+
+      - name: Compile Paintroid and Color Picker AARs
+        run: |
+          chmod +x external/Paintroid/gradlew
+          external/Paintroid/gradlew -p external/Paintroid :colorpicker:assembleDebug :Paintroid:assembleDebug --stacktrace
+          test -s external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar
+          test -s external/Paintroid/colorpicker/build/outputs/aar/colorpicker-debug.aar
+          unzip -t external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar
+          unzip -t external/Paintroid/colorpicker/build/outputs/aar/colorpicker-debug.aar
+
+      - name: Upload validated AARs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arryn-Paintroid-AAR-validation
+          path: |
+            external/Paintroid/Paintroid/build/outputs/aar/Paintroid-debug.aar
+            external/Paintroid/colorpicker/build/outputs/aar/colorpicker-debug.aar
+          retention-days: 3
