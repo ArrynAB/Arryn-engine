@@ -446,14 +446,8 @@ class BrickAdapter(private val sprite: Sprite) :
                     )
                 )
 
-                if (indentedLayout.measuredWidth == 0 || indentedLayout.measuredHeight == 0) {
-                    val parentWidth = if (parent.width > 0) parent.width else parent.resources.displayMetrics.widthPixels
-                    val widthSpec = View.MeasureSpec.makeMeasureSpec(parentWidth, View.MeasureSpec.EXACTLY)
-                    val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                    indentedLayout.measure(widthSpec, heightSpec)
-                    indentedLayout.layout(0, 0, indentedLayout.measuredWidth, indentedLayout.measuredHeight)
-                }
-
+                // The ListView measures and lays out returned rows itself.
+                // Measuring here duplicates work on the UI thread for every new row.
                 rootView = indentedLayout
             }
         } else {
