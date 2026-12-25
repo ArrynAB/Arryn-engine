@@ -332,7 +332,7 @@ edit(strings,
 edit(strings,
 """    <string name="help_content_brush">Tap on the symbols on the bottom bar to change the color or the brush size.</string>""",
 """    <string name="help_content_brush">Tap on the symbols on the bottom bar to change the color or the brush size.</string>
-    <string name="help_content_gradient">Drag across the canvas to create a linear gradient from the current color to white.</string>""")
+    <string name="help_content_gradient">Drag across the canvas to set the gradient direction or radius.</string>""")
 
 drawable = root / "Paintroid/src/main/res/drawable/ic_pocketpaint_tool_gradient.xml"
 if drawable.exists():
