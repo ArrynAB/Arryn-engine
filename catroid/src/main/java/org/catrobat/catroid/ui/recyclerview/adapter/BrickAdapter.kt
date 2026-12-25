@@ -781,6 +781,7 @@ class BrickAdapter(private val sprite: Sprite) :
     }
 
     override fun notifyDataSetChanged() {
+        useIndentationCached = null
         // Depth is calculated lazily for rows that are actually bound.
         // Eagerly walking every brick here made every refresh proportional
         // to the full script size, even when indentation was disabled.
