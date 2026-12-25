@@ -149,10 +149,13 @@ class GradientCommandSerializer(version: Int) : VersionSerializer<GradientComman
     override fun readV3(
         serializer: VersionSerializer<GradientCommand>, kryo: Kryo, input: Input,
         type: Class<out GradientCommand>
-    ): GradientCommand = GradientCommand(
-        input.readFloat(), input.readFloat(), input.readFloat(), input.readFloat(),
-        input.readInt(), input.readInt(), input.readInt(), input.readBoolean()
-    )
+    ): GradientCommand {
+        val sx = input.readFloat(); val sy = input.readFloat()
+        val ex = input.readFloat(); val ey = input.readFloat()
+        val first = input.readInt(); val last = input.readInt()
+        val opacity = input.readInt(); val radial = input.readBoolean()
+        return GradientCommand(sx, sy, ex, ey, first, first, last, last, opacity, radial)
+    }
 
     override fun readCurrentVersion(
         kryo: Kryo, input: Input, type: Class<out GradientCommand>
