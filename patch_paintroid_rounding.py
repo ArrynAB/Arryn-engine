@@ -161,6 +161,29 @@ edit(layout,
         </LinearLayout>
         <RelativeLayout''')
 
+# Temporary diagnostic footer: confirms whether the options ScrollView can reach its end.
+edit(layout,
+'''        </RelativeLayout>
+    </LinearLayout>
+</ScrollView>''',
+'''        </RelativeLayout>
+        <LinearLayout
+            android:id="@+id/arryn_scroll_test_footer"
+            android:layout_width="match_parent"
+            android:layout_height="240dp"
+            android:gravity="center"
+            android:background="#FFF0F0"
+            android:orientation="vertical">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="SCROLL TEST — END OF PANEL"
+                android:textStyle="bold"
+                android:textColor="#A83232" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>''')
+
 edit(base + "ui/tools/DefaultShapeToolOptionsView.kt",
 '''import android.view.View
 import android.view.ViewGroup''',
