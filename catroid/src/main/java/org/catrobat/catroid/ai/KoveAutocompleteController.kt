@@ -57,7 +57,9 @@ class KoveAutocompleteController private constructor() {
     ) {
         if (!KoveManager.isKoveEnabledAndReady(CatroidApplication.getAppContext())) {
             cancelActiveJob()
-            dismissSuggestions()
+            if (activeSprite === sprite) {
+                dismissSuggestions()
+            }
             return
         }
 
