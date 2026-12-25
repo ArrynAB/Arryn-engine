@@ -39,7 +39,7 @@ class GradientCommand(
     val fillRegion: Boolean = false, val seedX: Int = 0, val seedY: Int = 0,
     val colorTolerance: Float = 61.2f
 ) : Command {
-    private fun regionMask(source: Bitmap): Bitmap {
+    companion object {\n        fun createRegionMask(source: Bitmap, seedX: Int, seedY: Int, colorTolerance: Float = 61.2f): Bitmap {
         val w = source.width
         val h = source.height
         val count = w * h
@@ -86,7 +86,7 @@ class GradientCommand(
         }
     }
 
-    override fun run(canvas: Canvas, layerModel: LayerContracts.Model) {
+    }\n\n    override fun run(canvas: Canvas, layerModel: LayerContracts.Model) {
         val colors = intArrayOf(startColor, middleColor1, middleColor2, endColor)
         val stops = floatArrayOf(0f, 1f / 3f, 2f / 3f, 1f)
         val shader: Shader = if (radial) {
@@ -108,7 +108,7 @@ class GradientCommand(
             return
         }
         val bitmap = layerModel.currentLayer?.bitmap ?: return
-        val mask = regionMask(bitmap)
+        val mask = createRegionMask(bitmap, seedX, seedY, colorTolerance)
         val checkpoint = canvas.saveLayer(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), null)
         canvas.drawRect(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), paint)
         paint.shader = null
@@ -202,6 +202,55 @@ replace(tool,
 replace(tool,
 "        endPoint = null\n        workspace.invalidate()",
 "        endPoint = null\n        seedPoint = null\n        workspace.invalidate()")
+
+# Cache the connected-region mask for the live preview; never rebuild it per frame.
+replace(tool,
+"    private var seedPoint: PointF? = null\\n",
+"    private var seedPoint: PointF? = null\\n    private var previewMask: Bitmap? = null\\n")
+replace(tool,
+"import android.graphics.Canvas\\n",
+"import android.graphics.Canvas\\nimport android.graphics.Bitmap\\nimport android.graphics.PorterDuff\\nimport android.graphics.PorterDuffXfermode\\n")
+replace(tool,
+"        this.fillRegion = fillRegion\\n        this.opacity",
+"        this.fillRegion = fillRegion\\n        refreshPreviewMask()\\n        this.opacity")
+replace(tool,
+"        startPoint = PointF(coordinate.x, coordinate.y)\\n        seedPoint = PointF(coordinate.x, coordinate.y)\\n",
+"        startPoint = PointF(coordinate.x, coordinate.y)\\n        seedPoint = PointF(coordinate.x, coordinate.y)\\n        refreshPreviewMask()\\n")
+replace(tool,
+"        endPoint = null\\n        seedPoint = null\\n        workspace.invalidate()",
+"        endPoint = null\\n        seedPoint = null\\n        previewMask?.recycle()\\n        previewMask = null\\n        workspace.invalidate()")
+const drawOld = """        canvas.save()
+        canvas.clipRect(0, 0, workspace.width, workspace.height)
+        canvas.drawRect(0f, 0f, workspace.width.toFloat(), workspace.height.toFloat(), preview)
+        canvas.restore()
+        preview.shader = null""";
+const drawNew = """        canvas.save()
+        canvas.clipRect(0, 0, workspace.width, workspace.height)
+        val mask = previewMask
+        if (fillRegion && mask != null) {
+            val layer = canvas.saveLayer(0f, 0f, workspace.width.toFloat(), workspace.height.toFloat(), null)
+            canvas.drawRect(0f, 0f, workspace.width.toFloat(), workspace.height.toFloat(), preview)
+            preview.shader = null
+            preview.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            canvas.drawBitmap(mask, 0f, 0f, preview)
+            preview.xfermode = null
+            canvas.restoreToCount(layer)
+        } else {
+            canvas.drawRect(0f, 0f, workspace.width.toFloat(), workspace.height.toFloat(), preview)
+        }
+        canvas.restore()
+        preview.shader = null""";
+replace(tool, drawOld, drawNew)
+replace(tool, "    override fun draw(canvas: Canvas) {", """    private fun refreshPreviewMask() {
+        previewMask?.recycle()
+        previewMask = null
+        if (!fillRegion) return
+        val seed = seedPoint ?: return
+        val source = workspace.bitmapOfCurrentLayer ?: return
+        previewMask = GradientCommand.createRegionMask(source, seed.x.toInt(), seed.y.toInt())
+    }
+
+    override fun draw(canvas: Canvas) {""")
 optionsInterface = base / "tools/options/GradientToolOptionsView.kt"
 replace(optionsInterface,
 "fun onGradientSettingsChanged(startColor: Int, endColor: Int, opacity: Int, radial: Boolean)",
