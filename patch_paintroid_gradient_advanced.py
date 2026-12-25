@@ -39,7 +39,8 @@ class GradientCommand(
     val fillRegion: Boolean = false, val seedX: Int = 0, val seedY: Int = 0,
     val colorTolerance: Float = 61.2f
 ) : Command {
-    companion object {\n        fun createRegionMask(source: Bitmap, seedX: Int, seedY: Int, colorTolerance: Float = 61.2f): Bitmap {
+    companion object {
+        fun createRegionMask(source: Bitmap, seedX: Int, seedY: Int, colorTolerance: Float = 61.2f): Bitmap {
         val w = source.width
         val h = source.height
         val count = w * h
@@ -86,7 +87,9 @@ class GradientCommand(
         }
     }
 
-    }\n\n    override fun run(canvas: Canvas, layerModel: LayerContracts.Model) {
+    }
+
+    override fun run(canvas: Canvas, layerModel: LayerContracts.Model) {
         val colors = intArrayOf(startColor, middleColor1, middleColor2, endColor)
         val stops = floatArrayOf(0f, 1f / 3f, 2f / 3f, 1f)
         val shader: Shader = if (radial) {
