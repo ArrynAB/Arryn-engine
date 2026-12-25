@@ -205,26 +205,27 @@ replace(tool,
 
 # Cache the connected-region mask for the live preview; never rebuild it per frame.
 replace(tool,
-"    private var seedPoint: PointF? = null\\n",
-"    private var seedPoint: PointF? = null\\n    private var previewMask: Bitmap? = null\\n")
+"    private var seedPoint: PointF? = null\n",
+"    private var seedPoint: PointF? = null\n    private var previewMask: Bitmap? = null\n")
 replace(tool,
-"import android.graphics.Canvas\\n",
-"import android.graphics.Canvas\\nimport android.graphics.Bitmap\\nimport android.graphics.PorterDuff\\nimport android.graphics.PorterDuffXfermode\\n")
+"import android.graphics.Canvas\n",
+"import android.graphics.Canvas\nimport android.graphics.Bitmap\nimport android.graphics.PorterDuff\nimport android.graphics.PorterDuffXfermode\n")
 replace(tool,
-"        this.fillRegion = fillRegion\\n        this.opacity",
-"        this.fillRegion = fillRegion\\n        refreshPreviewMask()\\n        this.opacity")
+"        this.fillRegion = fillRegion\n        this.opacity",
+"        this.fillRegion = fillRegion\n        refreshPreviewMask()\n        this.opacity")
 replace(tool,
-"        startPoint = PointF(coordinate.x, coordinate.y)\\n        seedPoint = PointF(coordinate.x, coordinate.y)\\n",
-"        startPoint = PointF(coordinate.x, coordinate.y)\\n        seedPoint = PointF(coordinate.x, coordinate.y)\\n        refreshPreviewMask()\\n")
+"        startPoint = PointF(coordinate.x, coordinate.y)\n        seedPoint = PointF(coordinate.x, coordinate.y)\n",
+"        startPoint = PointF(coordinate.x, coordinate.y)\n        seedPoint = PointF(coordinate.x, coordinate.y)\n        refreshPreviewMask()\n")
 replace(tool,
-"        endPoint = null\\n        seedPoint = null\\n        workspace.invalidate()",
-"        endPoint = null\\n        seedPoint = null\\n        previewMask?.recycle()\\n        previewMask = null\\n        workspace.invalidate()")
-const drawOld = """        canvas.save()
+"        endPoint = null\n        seedPoint = null\n        workspace.invalidate()",
+"        endPoint = null\n        seedPoint = null\n        previewMask?.recycle()\n        previewMask = null\n        workspace.invalidate()")
+
+draw_old = """        canvas.save()
         canvas.clipRect(0, 0, workspace.width, workspace.height)
         canvas.drawRect(0f, 0f, workspace.width.toFloat(), workspace.height.toFloat(), preview)
         canvas.restore()
-        preview.shader = null""";
-const drawNew = """        canvas.save()
+        preview.shader = null"""
+draw_new = """        canvas.save()
         canvas.clipRect(0, 0, workspace.width, workspace.height)
         val mask = previewMask
         if (fillRegion && mask != null) {
@@ -239,8 +240,8 @@ const drawNew = """        canvas.save()
             canvas.drawRect(0f, 0f, workspace.width.toFloat(), workspace.height.toFloat(), preview)
         }
         canvas.restore()
-        preview.shader = null""";
-replace(tool, drawOld, drawNew)
+        preview.shader = null"""
+replace(tool, draw_old, draw_new)
 replace(tool, "    override fun draw(canvas: Canvas) {", """    private fun refreshPreviewMask() {
         previewMask?.recycle()
         previewMask = null
@@ -251,6 +252,7 @@ replace(tool, "    override fun draw(canvas: Canvas) {", """    private fun refr
     }
 
     override fun draw(canvas: Canvas) {""")
+
 optionsInterface = base / "tools/options/GradientToolOptionsView.kt"
 replace(optionsInterface,
 "fun onGradientSettingsChanged(startColor: Int, endColor: Int, opacity: Int, radial: Boolean)",
