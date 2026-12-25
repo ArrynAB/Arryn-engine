@@ -1,6 +1,7 @@
 name: Arryn Pocket Paint APK
 
 on:
+  # Four-stop connected-region gradient patch
   push:
     branches:
       - arryn-pocketpaint-source-integration
