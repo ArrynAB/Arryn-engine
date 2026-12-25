@@ -962,7 +962,7 @@ public class ScriptFragment extends ListFragment implements
     }
 
     private void triggerKoveUnderBrick(Brick brick, Sprite sprite, BrickAdapter brickAdapter) {
-        if (!isKoveAiEnabled() || brick == null) return;
+        if (brick == null) return;
 
         Script script = brick.getScript();
         if (script == null && brick instanceof ScriptBrick) {
@@ -1238,10 +1238,6 @@ public class ScriptFragment extends ListFragment implements
                 }
                 break;
 		}
-	}
-
-	private boolean isKoveAiEnabled() {
-		return org.catrobat.catroid.ai.KoveManager.isKoveEnabledAndReady(getContext());
 	}
 
     private void pasteBricksBelow(List<Brick> originalBricks, Brick targetBrick) {
