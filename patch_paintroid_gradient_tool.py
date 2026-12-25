@@ -18,6 +18,7 @@ tool = """package org.catrobat.paintroid.tools.implementation
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.RadialGradient
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.Shader
@@ -29,10 +30,14 @@ import org.catrobat.paintroid.tools.ToolPaint
 import org.catrobat.paintroid.tools.ToolType
 import org.catrobat.paintroid.tools.Workspace
 import org.catrobat.paintroid.tools.options.ToolOptionsViewController
+import org.catrobat.paintroid.ui.tools.DefaultGradientToolOptionsView
+import org.catrobat.paintroid.tools.options.GradientToolOptionsView
+import org.catrobat.paintroid.tools.options.GradientToolOptionsView
 import kotlin.math.hypot
 
-/** Interactive, replayable linear-gradient tool. */
+/** Interactive gradient tool with persistent command settings. */
 class GradientTool(
+    optionsView: GradientToolOptionsView,
     contextCallback: ContextCallback,
     toolOptionsViewController: ToolOptionsViewController,
     toolPaint: ToolPaint,
@@ -41,16 +46,27 @@ class GradientTool(
     commandManager: CommandManager,
     override var drawTime: Long
 ) : BaseTool(
-    contextCallback,
-    toolOptionsViewController,
-    toolPaint,
-    workspace,
-    idlingResource,
-    commandManager
-) {
+    contextCallback, toolOptionsViewController, toolPaint, workspace, idlingResource, commandManager
+), GradientToolOptionsView.Callback {
     override val toolType: ToolType = ToolType.GRADIENT
     private var startPoint: PointF? = null
     private var endPoint: PointF? = null
+    private var startColor = toolPaint.color
+    private var endColor = Color.WHITE
+    private var opacity = 255
+    private var radial = false
+
+    init {
+        optionsView.setCallback(this)
+    }
+
+    override fun onGradientSettingsChanged(startColor: Int, endColor: Int, opacity: Int, radial: Boolean) {
+        this.startColor = startColor
+        this.endColor = endColor
+        this.opacity = opacity.coerceIn(0, 255)
+        this.radial = radial
+        workspace.invalidate()
+    }
 
     override fun handleDown(coordinate: PointF?): Boolean {
         coordinate ?: return false
@@ -79,10 +95,7 @@ class GradientTool(
             hypot((end.x - start.x).toDouble(), (end.y - start.y).toDouble()) >= 1.0
         ) {
             commandManager.addCommand(
-                GradientCommand(
-                    start.x, start.y, end.x, end.y,
-                    toolPaint.color, Color.WHITE, 255, false
-                )
+                GradientCommand(start.x, start.y, end.x, end.y, startColor, endColor, opacity, radial)
             )
         }
         resetInternalState()
@@ -90,14 +103,22 @@ class GradientTool(
         return true
     }
 
+    private fun createShader(start: PointF, end: PointF): Shader {
+        return if (radial) {
+            val radius = hypot((end.x - start.x).toDouble(), (end.y - start.y).toDouble())
+                .toFloat().coerceAtLeast(1f)
+            RadialGradient(start.x, start.y, radius, startColor, endColor, Shader.TileMode.CLAMP)
+        } else {
+            LinearGradient(start.x, start.y, end.x, end.y, startColor, endColor, Shader.TileMode.CLAMP)
+        }
+    }
+
     override fun draw(canvas: Canvas) {
         val start = startPoint ?: return
         val end = endPoint ?: return
         val preview = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                start.x, start.y, end.x, end.y,
-                toolPaint.color, Color.WHITE, Shader.TileMode.CLAMP
-            )
+            alpha = opacity
+            shader = createShader(start, end)
         }
         canvas.save()
         canvas.clipRect(0, 0, workspace.width, workspace.height)
@@ -115,14 +136,134 @@ class GradientTool(
     }
 
     override fun handleUpAnimations(coordinate: PointF?) = Unit
-
     override fun handleDownAnimations(coordinate: PointF?) = Unit
-}
-"""
+}"""
 tool_path = base / "tools/implementation/GradientTool.kt"
 if tool_path.exists():
     raise SystemExit(f"{tool_path} already exists; refusing to overwrite")
 tool_path.write_text(tool, encoding="utf-8")
+
+options_interface = base / "tools/options/GradientToolOptionsView.kt"
+if options_interface.exists():
+    raise SystemExit(f"{options_interface} already exists; refusing to overwrite")
+options_interface.write_text("""package org.catrobat.paintroid.tools.options
+
+interface GradientToolOptionsView {
+    fun setCallback(callback: Callback)
+    interface Callback {
+        fun onGradientSettingsChanged(startColor: Int, endColor: Int, opacity: Int, radial: Boolean)
+    }
+}
+""", encoding="utf-8")
+
+options_view = base / "ui/tools/DefaultGradientToolOptionsView.kt"
+if options_view.exists():
+    raise SystemExit(f"{options_view} already exists; refusing to overwrite")
+options_view.write_text("""package org.catrobat.paintroid.ui.tools
+
+import android.app.AlertDialog
+import android.graphics.Color
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.RadioGroup
+import android.widget.SeekBar
+import org.catrobat.paintroid.R
+import org.catrobat.paintroid.tools.options.GradientToolOptionsView
+
+class DefaultGradientToolOptionsView(layout: ViewGroup) : GradientToolOptionsView {
+    private val startButton: Button
+    private val endButton: Button
+    private val modeGroup: RadioGroup
+    private val opacity: SeekBar
+    private var callback: GradientToolOptionsView.Callback? = null
+    private var startColor = Color.BLACK
+    private var endColor = Color.WHITE
+    private var radial = false
+    private val palette = intArrayOf(Color.BLACK, Color.WHITE, Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN, Color.BLUE, Color.MAGENTA)
+
+    init {
+        val view = LayoutInflater.from(layout.context).inflate(R.layout.dialog_pocketpaint_gradient_tool, layout)
+        startButton = view.findViewById(R.id.gradient_start_color)
+        endButton = view.findViewById(R.id.gradient_end_color)
+        modeGroup = view.findViewById(R.id.gradient_mode_group)
+        opacity = view.findViewById(R.id.gradient_opacity)
+        startButton.setOnClickListener { chooseColor(true) }
+        endButton.setOnClickListener { chooseColor(false) }
+        modeGroup.setOnCheckedChangeListener { _, checkedId ->
+            radial = checkedId == R.id.gradient_mode_radial
+            notifyChanged()
+        }
+        opacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                notifyChanged()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+        })
+        updateButtons()
+    }
+
+    private fun chooseColor(isStart: Boolean) {
+        val names = arrayOf("Black", "White", "Red", "Yellow", "Green", "Cyan", "Blue", "Magenta")
+        AlertDialog.Builder(startButton.context)
+            .setTitle(if (isStart) "Start color" else "End color")
+            .setItems(names) { _, which ->
+                if (isStart) startColor = palette[which] else endColor = palette[which]
+                updateButtons()
+                notifyChanged()
+            }.show()
+    }
+
+    private fun updateButtons() {
+        startButton.setBackgroundColor(startColor)
+        endButton.setBackgroundColor(endColor)
+    }
+
+    private fun notifyChanged() {
+        callback?.onGradientSettingsChanged(startColor, endColor, opacity.progress.coerceIn(0, 255), radial)
+    }
+
+    override fun setCallback(callback: GradientToolOptionsView.Callback) {
+        this.callback = callback
+        notifyChanged()
+    }
+}
+""", encoding="utf-8")
+
+layout_xml = root / "Paintroid/src/main/res/layout/dialog_pocketpaint_gradient_tool.xml"
+if layout_xml.exists():
+    raise SystemExit(f"{layout_xml} already exists; refusing to overwrite")
+layout_xml.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="12dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Gradient colors" android:textStyle="bold" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <Button android:id="@+id/gradient_start_color" android:layout_width="0dp"
+                android:layout_height="48dp" android:layout_weight="1" android:text="Start" />
+            <Button android:id="@+id/gradient_end_color" android:layout_width="0dp"
+                android:layout_height="48dp" android:layout_weight="1" android:text="End" />
+        </LinearLayout>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Gradient type" android:textStyle="bold" />
+        <RadioGroup android:id="@+id/gradient_mode_group" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal">
+            <RadioButton android:id="@+id/gradient_mode_linear" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:checked="true" android:text="Linear" />
+            <RadioButton android:id="@+id/gradient_mode_radial" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="Radial" />
+        </RadioGroup>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Opacity" android:textStyle="bold" />
+        <SeekBar android:id="@+id/gradient_opacity" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:max="255" android:progress="255" />
+    </LinearLayout>
+</ScrollView>
+""", encoding="utf-8")
 
 tool_type = base / "tools/ToolType.kt"
 edit(tool_type,
@@ -144,6 +285,7 @@ factory = base / "tools/implementation/DefaultToolFactory.kt"
 edit(factory,
 """            ToolType.FILL -> FillTool(""",
 """            ToolType.GRADIENT -> GradientTool(
+                DefaultGradientToolOptionsView(toolLayout),
                 contextCallback,
                 toolOptionsViewController,
                 toolPaint,
