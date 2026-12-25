@@ -372,7 +372,6 @@ public class ScriptFragment extends ListFragment implements
             this.currentSprite = currentSprite;
 
 			adapter.updateItems(currentSprite);
-			adapter.notifyDataSetChanged();
 			listView.smoothScrollToPosition(brickIndex);
 			highlightBrickAtIndex(brickIndex);
 			hideKeyboard();
@@ -1558,7 +1557,6 @@ public class ScriptFragment extends ListFragment implements
 
         if (adapter != null && this.currentSprite != null) {
             adapter.updateItems(this.currentSprite);
-            adapter.notifyDataSetChanged();
         }
 
         runCodeAnalysis();
